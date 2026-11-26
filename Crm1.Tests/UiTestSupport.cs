@@ -136,6 +136,19 @@ internal static class UiTestEnvironment
     public static List<Order> ReadOrders() => Store.LoadOrders();
 
     /// <summary>
+    /// Siembra el escenario de oportunidades escribiendo directamente en la
+    /// base de datos (specs/011 y specs/006). Reemplaza la tabla Opportunities
+    /// por completo; el resto de tablas queda intacto.
+    /// </summary>
+    public static void WriteOpportunities(params Opportunity[] opportunities)
+    {
+        Directory.CreateDirectory(DataDirectory);
+        Store.SaveOpportunities(opportunities.ToList());
+    }
+
+    public static List<Opportunity> ReadOpportunities() => Store.LoadOpportunities();
+
+    /// <summary>
     /// Fuerza un sello temporal distinto en la base de datos para simular que
     /// otro módulo la ha escrito mientras el formulario estaba abierto (la
     /// detección de cambios externos compara sellos temporales). Si la base
