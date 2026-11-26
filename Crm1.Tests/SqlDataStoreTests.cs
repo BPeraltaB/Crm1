@@ -490,4 +490,91 @@ public sealed class SqlDataStoreTests : IDisposable
         Assert.Equal(TaskRelatedType.Client, quotes.Single(quote => quote.Id == prospectQuote.Id).RelatedType);
         Assert.Equal(SampleQuote().RelatedId, quotes.Single(quote => quote.Id == clientQuote.Id).RelatedId);
     }
+
+    // Pruebas de la tabla Opportunities (specs/011 y specs/006).
+
+    private static Opportunity SampleOpportunity(
+        TaskRelatedType relatedType = TaskRelatedType.Client,
+        OpportunityStatus status = OpportunityStatus.InProgress) => new()
+    {
+        Id = Guid.Parse("aaaaaaa1-1111-2222-3333-444444444444"),
+        Title = "Servidor nuevo para la oficina",
+        Description = "Renovación completa del parque",
+        EstimatedValue = 1234.56m,
+        Status = status,
+        CreatedAt = new DateTime(2026, 11, 10),
+        ExpectedCloseAt = new DateTime(2026, 12, 15),
+        RelatedId = Guid.Parse("01234567-89ab-cdef-0123-456789abcdef"),
+        RelatedType = relatedType
+    };
+
+    [Fact]
+    public void Opportunities_roundtrip_preserves_all_fields()
+    {
+        SqlDataStore store = new(DatabasePath, LegacyStore);
+        Opportunity opportunity = SampleOpportunity(TaskRelatedType.Prospect, OpportunityStatus.Won);
+        store.SaveOpportunities(new List<Opportunity> { opportunity });
+
+        Opportunity loaded = new SqlDataStore(DatabasePath, LegacyStore).LoadOpportunities().Single();
+
+        Assert.Equal(opportunity.Id, loaded.Id);
+        Assert.Equal("Servidor nuevo para la oficina", loaded.Title);
+        Assert.Equal("Renovación completa del parque", loaded.Description);
+        Assert.Equal(1234.56m, loaded.EstimatedValue);
+        Assert.Equal(OpportunityStatus.Won, loaded.Status);
+        Assert.Equal(new DateTime(2026, 11, 10), loaded.CreatedAt);
+        Assert.Equal(new DateTime(2026, 12, 15), loaded.ExpectedCloseAt);
+        Assert.Equal(TaskRelatedType.Prospect, loaded.RelatedType);
+        Assert.Equal(SampleOpportunity().RelatedId, loaded.RelatedId);
+    }
+
+    [Fact]
+    public void Opportunity_without_estimated_value_roundtrips_a_null()
+    {
+        SqlDataStore store = new(DatabasePath, LegacyStore);
+        Opportunity opportunity = SampleOpportunity();
+        opportunity.EstimatedValue = null;
+        store.SaveOpportunities(new List<Opportunity> { opportunity });
+
+        Assert.Null(store.LoadOpportunities().Single().EstimatedValue);
+    }
+
+    [Fact]
+    public void Saving_opportunities_does_not_touch_other_tables()
+    {
+        SqlDataStore store = new(DatabasePath, LegacyStore);
+        store.SaveClients(new List<Client> { SampleClient() });
+        store.SaveTasks(new List<Task> { SampleTask() });
+        store.SaveQuotes(new List<Quote> { SampleQuote() });
+
+        store.SaveOpportunities(new List<Opportunity> { SampleOpportunity() });
+
+        Assert.Single(store.LoadOpportunities());
+        Assert.Single(store.LoadClients());
+        Assert.Single(store.LoadTasks());
+        Assert.Single(store.LoadQuotes());
+    }
+
+    [Fact]
+    public void Relink_moves_opportunities_of_the_converted_prospect()
+    {
+        SqlDataStore store = new(DatabasePath, LegacyStore);
+        Guid prospectId = Guid.NewGuid();
+        Guid clientId = Guid.NewGuid();
+        Opportunity prospectOpportunity = SampleOpportunity(TaskRelatedType.Prospect);
+        prospectOpportunity.RelatedId = prospectId;
+        Opportunity clientOpportunity = SampleOpportunity();
+        clientOpportunity.Id = Guid.Parse("bbbbbbb2-2222-3333-4444-555555555555");
+        store.SaveOpportunities(new List<Opportunity> { prospectOpportunity, clientOpportunity });
+
+        int moved = store.RelinkRelatedRecords(prospectId, clientId);
+
+        Assert.Equal(1, moved);
+        List<Opportunity> opportunities = store.LoadOpportunities();
+        Opportunity movedRow = opportunities.Single(opportunity => opportunity.Id == prospectOpportunity.Id);
+        Assert.Equal(clientId, movedRow.RelatedId);
+        Assert.Equal(TaskRelatedType.Client, movedRow.RelatedType);
+        Assert.Equal(SampleOpportunity().RelatedId,
+            opportunities.Single(opportunity => opportunity.Id == clientOpportunity.Id).RelatedId);
+    }
 }

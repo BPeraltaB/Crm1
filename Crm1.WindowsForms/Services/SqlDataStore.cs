@@ -191,6 +191,18 @@ public sealed class SqlDataStore : IDataStore
                         ClientId TEXT NOT NULL
                     );
 
+                    CREATE TABLE IF NOT EXISTS Opportunities (
+                        Id TEXT PRIMARY KEY,
+                        Title TEXT NOT NULL,
+                        Description TEXT NOT NULL,
+                        EstimatedValue TEXT NOT NULL,
+                        Status TEXT NOT NULL,
+                        CreatedAt TEXT NOT NULL,
+                        ExpectedCloseAt TEXT NOT NULL,
+                        RelatedId TEXT NOT NULL,
+                        RelatedType TEXT NOT NULL
+                    );
+
                     CREATE TABLE IF NOT EXISTS SchemaInfo (
                         Key TEXT PRIMARY KEY,
                         Value TEXT NOT NULL
@@ -339,8 +351,95 @@ public sealed class SqlDataStore : IDataStore
     });
 
     /// <summary>
-    /// Reasigna en bloque las tareas y recordatorios de un futuro cliente que
-    /// se convierte en cliente (specs/003 §7, specs/005 y specs/007): todas
+    /// Carga las oportunidades guardadas (specs/011). Una base sin ellas
+    /// devuelve una lista vacía; una base ilegible lanza una excepción
+    /// visible (constitución, punto 5).
+    /// </summary>
+    public List<Opportunity> LoadOpportunities() => Execute(connection =>
+    {
+        EnsureSchemaAndMigrate(connection);
+        var opportunities = new List<Opportunity>();
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT Id, Title, Description, EstimatedValue, Status, CreatedAt, ExpectedCloseAt, RelatedId, RelatedType FROM Opportunities";
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            opportunities.Add(MapOpportunity(reader));
+        }
+        return opportunities;
+    });
+
+    /// <summary>
+    /// Guarda las oportunidades reemplazando el contenido de la tabla
+    /// Opportunities en una transacción (specs/011 y specs/006). La tabla es
+    /// independiente de las demás; el valor estimado viaja como texto en
+    /// cultura invariable (cadena vacía = sin valor).
+    /// </summary>
+    public void SaveOpportunities(List<Opportunity> opportunities) => Execute<object?>(connection =>
+    {
+        EnsureSchemaAndMigrate(connection);
+        using SqliteTransaction transaction = connection.BeginTransaction();
+        try
+        {
+            ExecuteNonQuery(connection, transaction, "DELETE FROM Opportunities");
+            foreach (Opportunity opportunity in opportunities)
+            {
+                InsertOpportunityRow(connection, transaction, opportunity);
+            }
+            transaction.Commit();
+            return null;
+        }
+        catch
+        {
+            transaction.Rollback();
+            throw;
+        }
+    });
+
+    // Convierte una fila de la tabla Opportunities (specs/011): fechas ISO,
+    // enums como nombre del valor y valor estimado en cultura invariable
+    // (cadena vacía = sin valor).
+    private static Opportunity MapOpportunity(SqliteDataReader reader) => new()
+    {
+        Id = Guid.Parse(Text(reader, 0)),
+        Title = Text(reader, 1),
+        Description = Text(reader, 2),
+        EstimatedValue = string.IsNullOrWhiteSpace(Text(reader, 3))
+            ? null
+            : decimal.Parse(Text(reader, 3), System.Globalization.CultureInfo.InvariantCulture),
+        Status = Enum.Parse<OpportunityStatus>(Text(reader, 4)),
+        CreatedAt = ParseDate(Text(reader, 5)),
+        ExpectedCloseAt = ParseDate(Text(reader, 6)),
+        RelatedId = Guid.Parse(Text(reader, 7)),
+        RelatedType = Enum.Parse<TaskRelatedType>(Text(reader, 8))
+    };
+
+    // Inserta una fila parametrizada en la tabla Opportunities.
+    private static void InsertOpportunityRow(SqliteConnection connection, SqliteTransaction transaction, Opportunity opportunity)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText =
+            "INSERT INTO Opportunities (Id, Title, Description, EstimatedValue, Status, CreatedAt, ExpectedCloseAt, RelatedId, RelatedType) " +
+            "VALUES (@id, @title, @description, @estimatedValue, @status, @createdAt, @expectedCloseAt, @relatedId, @relatedType)";
+        command.Parameters.AddWithValue("@id", opportunity.Id.ToString());
+        command.Parameters.AddWithValue("@title", opportunity.Title ?? string.Empty);
+        command.Parameters.AddWithValue("@description", opportunity.Description ?? string.Empty);
+        command.Parameters.AddWithValue("@estimatedValue",
+            opportunity.EstimatedValue is decimal value ? value.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty);
+        command.Parameters.AddWithValue("@status", opportunity.Status.ToString());
+        command.Parameters.AddWithValue("@createdAt", FormatDate(opportunity.CreatedAt));
+        command.Parameters.AddWithValue("@expectedCloseAt", FormatDate(opportunity.ExpectedCloseAt));
+        command.Parameters.AddWithValue("@relatedId", opportunity.RelatedId.ToString());
+        command.Parameters.AddWithValue("@relatedType", opportunity.RelatedType.ToString());
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Reasigna en bloque las tareas, recordatorios, presupuestos y
+    /// oportunidades de un futuro cliente que se convierte en cliente
+    /// (specs/003 §7, specs/005, specs/007, specs/009 y specs/011): todas
     /// las filas con vínculo al futuro indicado pasan a apuntar al cliente
     /// nuevo, en una transacción (o no cambia ninguna). Devuelve cuántas filas
     /// se han reasignado. Los vínculos a otros registros no se tocan.
@@ -368,6 +467,13 @@ public sealed class SqlDataStore : IDataStore
                 ("@prospectType", nameof(TaskRelatedType.Prospect)));
             count += ExecuteNonQuery(connection, transaction,
                 "UPDATE Quotes SET RelatedId = @clientId, RelatedType = @clientType " +
+                "WHERE RelatedId = @prospectId AND RelatedType = @prospectType",
+                ("@clientId", clientId.ToString()),
+                ("@clientType", nameof(TaskRelatedType.Client)),
+                ("@prospectId", prospectId.ToString()),
+                ("@prospectType", nameof(TaskRelatedType.Prospect)));
+            count += ExecuteNonQuery(connection, transaction,
+                "UPDATE Opportunities SET RelatedId = @clientId, RelatedType = @clientType " +
                 "WHERE RelatedId = @prospectId AND RelatedType = @prospectType",
                 ("@clientId", clientId.ToString()),
                 ("@clientType", nameof(TaskRelatedType.Client)),
