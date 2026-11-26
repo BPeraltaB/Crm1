@@ -98,6 +98,12 @@ public partial class ContactForm : System.Windows.Forms.Form
     public event Action<Guid, string>? HistoryRequested;
 
     /// <summary>
+    /// Solicita abrir el módulo de Oportunidades filtrado al futuro cliente
+    /// marcado (specs/011 §7). Lo atiende MainForm.
+    /// </summary>
+    public event Action<Guid, string>? OpportunitiesRequested;
+
+    /// <summary>
     /// Diálogos del formulario (avisos, confirmaciones y errores): todo pasa
     /// por aquí. En la aplicación es un MessageBox con este formulario como
     /// dueño; las pruebas automatizadas de interfaz lo sustituyen por un
@@ -249,6 +255,7 @@ public partial class ContactForm : System.Windows.Forms.Form
         tasksButton.Enabled = _canSave && !editing;
         quotesButton.Enabled = _canSave && !editing;
         historyButton.Enabled = _canSave && !editing;
+        opportunitiesButton.Enabled = _canSave && !editing;
 
         // La caja de búsqueda también queda bloqueada mientras hay edición
         // (skill «modificar»: nada cambia la vista durante la edición).
@@ -695,6 +702,31 @@ public partial class ContactForm : System.Windows.Forms.Form
     }
 
     /// <summary>
+    /// Abre el módulo de Oportunidades filtrado al futuro cliente marcado
+    /// (specs/011 §7): lanza el evento que atiende MainForm. Sin selección,
+    /// aviso.
+    /// </summary>
+    private void OpportunitiesButton_Click(object? sender, EventArgs e)
+    {
+        if (!_canSave || _activeRow is not null)
+        {
+            return;
+        }
+
+        System.Windows.Forms.DataGridViewRow? row = FindRowById(_currentContactId);
+        if (row is null)
+        {
+            Prompt(
+                "Selecciona un futuro cliente de la tabla.",
+                "CRM1 — Oportunidades",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        OpportunitiesRequested?.Invoke(_currentContactId!.Value, RowDisplayName(row));
+    }
+
+    /// <summary>
     /// Convierte en cliente el futuro cliente actual (specs/003, sección 7):
     /// valida que cumpla todas las reglas de los clientes, pide doble
     /// confirmación y deja la conversión en memoria hasta pulsar Guardar.
@@ -748,7 +780,7 @@ public partial class ContactForm : System.Windows.Forms.Form
         // Segunda confirmación: advierte de lo que ocurrirá al guardar.
         DialogResult second = Prompt(
             $"Al guardar, {displayName} se dará de alta en Clientes, desaparecerá de Futuros clientes " +
-            "y sus tareas y recordatorios pasarán a estar vinculados al cliente nuevo.\n\n" +
+            "y sus tareas, recordatorios, presupuestos y oportunidades pasarán a estar vinculados al cliente nuevo.\n\n" +
             "Hasta entonces puedes deshacerlo con Cancelar o saliendo sin guardar.\n\n" +
             "¿Confirmas la conversión?",
             "CRM1 — Confirmar conversión",
@@ -966,8 +998,9 @@ public partial class ContactForm : System.Windows.Forms.Form
             catch (Exception ex)
             {
                 Prompt(
-                    "Los clientes convertidos se han dado de alta, pero sus tareas y recordatorios " +
-                    "no se han podido reasignar al cliente nuevo; no se ha guardado nada más.\n\n" +
+                    "Los clientes convertidos se han dado de alta, pero sus tareas, recordatorios, " +
+                    "presupuestos y oportunidades no se han podido reasignar al cliente nuevo; " +
+                    "no se ha guardado nada más.\n\n" +
                     ex.Message,
                     "CRM1 — Error al guardar",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1015,7 +1048,7 @@ public partial class ContactForm : System.Windows.Forms.Form
         Prompt(
             convertedCount > 0
                 ? $"Se han guardado {contacts.Count} futuro(s) cliente(s) y se ha(n) dado de alta {convertedCount} cliente(s) correctamente." +
-                    (relinkedCount > 0 ? $"\nSe han reasignado {relinkedCount} tarea(s)/recordatorio(s) al cliente nuevo." : string.Empty)
+                    (relinkedCount > 0 ? $"\nSe han reasignado {relinkedCount} registro(s) (tareas, recordatorios, presupuestos y oportunidades) al cliente nuevo." : string.Empty)
                 : $"Se han guardado {contacts.Count} futuro(s) cliente(s) correctamente.",
             "CRM1 — Guardar",
             MessageBoxButtons.OK, MessageBoxIcon.Information);

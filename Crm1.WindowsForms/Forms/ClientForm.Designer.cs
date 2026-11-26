@@ -15,9 +15,14 @@ partial class ClientForm
     /// </summary>
     protected override void Dispose(bool disposing)
     {
-        if (disposing && (components != null))
+        if (disposing)
         {
-            components.Dispose();
+            // Cierra el editor de celda que pueda estar abierto antes de que
+            // la tabla se disponga: DataGridView se rompe al limpiar las
+            // columnas con una edición en curso (cierre de la aplicación a
+            // mitad de edición; regresión del 25/11).
+            clientsDataGridView?.EndEdit();
+            components?.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -40,6 +45,7 @@ partial class ClientForm
         this.quotesButton = new System.Windows.Forms.Button();
         this.ordersButton = new System.Windows.Forms.Button();
         this.historyButton = new System.Windows.Forms.Button();
+        this.opportunitiesButton = new System.Windows.Forms.Button();
         this.filterPanel = new System.Windows.Forms.Panel();
         this.searchLabel = new System.Windows.Forms.Label();
         this.searchTextBox = new System.Windows.Forms.TextBox();
@@ -74,6 +80,7 @@ partial class ClientForm
         this.buttonPanel.Controls.Add(this.quotesButton);
         this.buttonPanel.Controls.Add(this.ordersButton);
         this.buttonPanel.Controls.Add(this.historyButton);
+        this.buttonPanel.Controls.Add(this.opportunitiesButton);
         this.buttonPanel.Dock = System.Windows.Forms.DockStyle.Top;
         this.buttonPanel.Location = new System.Drawing.Point(0, 0);
         this.buttonPanel.Name = "buttonPanel";
@@ -156,7 +163,7 @@ partial class ClientForm
         //
         this.quotesButton.Location = new System.Drawing.Point(276, 47);
         this.quotesButton.Name = "quotesButton";
-        this.quotesButton.Size = new System.Drawing.Size(150, 35);
+        this.quotesButton.Size = new System.Drawing.Size(120, 35);
         this.quotesButton.TabIndex = 7;
         this.quotesButton.Text = "Presupuestos";
         this.quotesButton.UseVisualStyleBackColor = true;
@@ -164,13 +171,23 @@ partial class ClientForm
         //
         // ordersButton
         //
-        this.ordersButton.Location = new System.Drawing.Point(438, 47);
+        this.ordersButton.Location = new System.Drawing.Point(408, 47);
         this.ordersButton.Name = "ordersButton";
         this.ordersButton.Size = new System.Drawing.Size(120, 35);
         this.ordersButton.TabIndex = 8;
         this.ordersButton.Text = "Pedidos";
         this.ordersButton.UseVisualStyleBackColor = true;
         this.ordersButton.Click += new System.EventHandler(this.OrdersButton_Click);
+        //
+        // opportunitiesButton
+        //
+        this.opportunitiesButton.Location = new System.Drawing.Point(540, 47);
+        this.opportunitiesButton.Name = "opportunitiesButton";
+        this.opportunitiesButton.Size = new System.Drawing.Size(120, 35);
+        this.opportunitiesButton.TabIndex = 9;
+        this.opportunitiesButton.Text = "Oportunidades";
+        this.opportunitiesButton.UseVisualStyleBackColor = true;
+        this.opportunitiesButton.Click += new System.EventHandler(this.OpportunitiesButton_Click);
         //
         // filterPanel
         //
@@ -345,6 +362,7 @@ partial class ClientForm
     private System.Windows.Forms.Button quotesButton;
     private System.Windows.Forms.Button ordersButton;
     private System.Windows.Forms.Button historyButton;
+    private System.Windows.Forms.Button opportunitiesButton;
     private System.Windows.Forms.Panel filterPanel;
     private System.Windows.Forms.Label searchLabel;
     private System.Windows.Forms.TextBox searchTextBox;

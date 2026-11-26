@@ -15,9 +15,14 @@ partial class OrderForm
     /// </summary>
     protected override void Dispose(bool disposing)
     {
-        if (disposing && (components != null))
+        if (disposing)
         {
-            components.Dispose();
+            // Cierra el editor de celda que pueda estar abierto antes de que
+            // la tabla se disponga: DataGridView se rompe al limpiar las
+            // columnas con una edición en curso (cierre de la aplicación a
+            // mitad de edición; regresión del 25/11).
+            ordersDataGridView?.EndEdit();
+            components?.Dispose();
         }
         base.Dispose(disposing);
     }

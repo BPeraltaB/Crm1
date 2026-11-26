@@ -222,7 +222,7 @@ partial class SearchForm
         this.tasksLabel.Padding = new System.Windows.Forms.Padding(28, 6, 0, 0);
         this.tasksLabel.Size = new System.Drawing.Size(1000, 28);
         this.tasksLabel.TabIndex = 3;
-        this.tasksLabel.Text = "Tareas y recordatorios";
+        this.tasksLabel.Text = "Tareas, recordatorios, presupuestos, pedidos y oportunidades";
         //
         // tasksDataGridView
         //

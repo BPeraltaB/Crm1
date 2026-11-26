@@ -17,6 +17,7 @@ public partial class MainForm : System.Windows.Forms.Form
     private QuoteForm? quoteForm;
     private OrderForm? orderForm;
     private HistoryForm? historyForm;
+    private OpportunityForm? opportunityForm;
 
     public MainForm()
     {
@@ -49,6 +50,8 @@ public partial class MainForm : System.Windows.Forms.Form
                 ShowFilteredOrders(id, name);
             clientForm.HistoryRequested += (id, name) =>
                 ShowFilteredHistory(Crm1.WindowsForms.Models.TaskRelatedType.Client, id, name);
+            clientForm.OpportunitiesRequested += (id, name) =>
+                ShowFilteredOpportunities(Crm1.WindowsForms.Models.TaskRelatedType.Client, id, name);
         }
 
         ShowModule(clientForm);
@@ -72,6 +75,8 @@ public partial class MainForm : System.Windows.Forms.Form
                 ShowFilteredQuotes(Crm1.WindowsForms.Models.TaskRelatedType.Prospect, id, name);
             contactForm.HistoryRequested += (id, name) =>
                 ShowFilteredHistory(Crm1.WindowsForms.Models.TaskRelatedType.Prospect, id, name);
+            contactForm.OpportunitiesRequested += (id, name) =>
+                ShowFilteredOpportunities(Crm1.WindowsForms.Models.TaskRelatedType.Prospect, id, name);
         }
 
         ShowModule(contactForm);
@@ -97,6 +102,18 @@ public partial class MainForm : System.Windows.Forms.Form
         // Crea el formulario de recordatorios una sola vez.
         reminderForm ??= new ReminderForm();
         ShowModule(reminderForm);
+    }
+
+    /// <summary>
+    /// Muestra el formulario de oportunidades embebido en el área central.
+    /// Desde el menú siempre se ven todas (sin filtro).
+    /// </summary>
+    private void OpportunitiesMenuItem_Click(object? sender, EventArgs e)
+    {
+        // Crea el formulario de oportunidades una sola vez.
+        opportunityForm ??= new OpportunityForm();
+        opportunityForm.ShowAllOpportunities();
+        ShowModule(opportunityForm);
     }
 
     /// <summary>
@@ -132,6 +149,17 @@ public partial class MainForm : System.Windows.Forms.Form
         taskForm ??= new TaskForm();
         taskForm.ShowTasksOf(relatedType, relatedId, displayName);
         ShowModule(taskForm);
+    }
+
+    /// <summary>
+    /// Muestra el módulo de Oportunidades filtrado al cliente o futuro cliente
+    /// indicado (botón Oportunidades de ClientForm/ContactForm, specs/011 §7).
+    /// </summary>
+    private void ShowFilteredOpportunities(Crm1.WindowsForms.Models.TaskRelatedType relatedType, Guid relatedId, string displayName)
+    {
+        opportunityForm ??= new OpportunityForm();
+        opportunityForm.ShowOpportunitiesOf(relatedType, relatedId, displayName);
+        ShowModule(opportunityForm);
     }
 
     /// <summary>
@@ -434,6 +462,22 @@ public partial class MainForm : System.Windows.Forms.Form
                 WarnNavigationBlocked("Presupuestos", "El presupuesto encontrado no está en la tabla; puede estar fuera de la vista o haber cambios sin guardar.");
             }
         }
+        else if (module == SearchModule.Opportunity)
+        {
+            opportunityForm ??= new OpportunityForm();
+            if (opportunityForm.IsEditing)
+            {
+                WarnNavigationBlocked("Oportunidades", "Hay una edición en curso en Oportunidades.\n\nCancela o guarda los cambios antes de ir al registro encontrado.");
+                return;
+            }
+
+            opportunityForm.ShowAllOpportunities();
+            ShowModule(opportunityForm);
+            if (!opportunityForm.SelectOpportunityById(id))
+            {
+                WarnNavigationBlocked("Oportunidades", "La oportunidad encontrada no está en la tabla; puede estar fuera de la vista o haber cambios sin guardar.");
+            }
+        }
         else if (module == SearchModule.Order)
         {
             orderForm ??= new OrderForm();
@@ -642,6 +686,10 @@ public partial class MainForm : System.Windows.Forms.Form
         if (orderForm?.HasUnsavedChanges == true)
         {
             unsavedModules.Add("Pedidos");
+        }
+        if (opportunityForm?.HasUnsavedChanges == true)
+        {
+            unsavedModules.Add("Oportunidades");
         }
 
         if (e.Cancel)

@@ -103,6 +103,12 @@ public partial class ClientForm : System.Windows.Forms.Form
     /// </summary>
     public event Action<Guid, string>? HistoryRequested;
 
+    /// <summary>
+    /// Solicita abrir el módulo de Oportunidades filtrado al cliente marcado
+    /// (specs/011 §7). Lo atiende MainForm.
+    /// </summary>
+    public event Action<Guid, string>? OpportunitiesRequested;
+
     // Cliente actual marcado por el usuario (skill «seleccionar-cliente»):
     // rastreo por identificador, nunca por índice.
     private Guid? _currentClientId;
@@ -225,6 +231,7 @@ public partial class ClientForm : System.Windows.Forms.Form
         quotesButton.Enabled = _canSave && !editing;
         ordersButton.Enabled = _canSave && !editing;
         historyButton.Enabled = _canSave && !editing;
+        opportunitiesButton.Enabled = _canSave && !editing;
 
         // La caja de búsqueda también queda bloqueada mientras hay edición
         // (skill «modificar»: nada cambia la vista durante la edición).
@@ -686,6 +693,30 @@ public partial class ClientForm : System.Windows.Forms.Form
         }
 
         HistoryRequested?.Invoke(_currentClientId!.Value, RowDisplayName(row));
+    }
+
+    /// <summary>
+    /// Abre el módulo de Oportunidades filtrado al cliente marcado (specs/011
+    /// §7): lanza el evento que atiende MainForm. Sin selección, aviso.
+    /// </summary>
+    private void OpportunitiesButton_Click(object? sender, EventArgs e)
+    {
+        if (!_canSave || _activeRow is not null)
+        {
+            return;
+        }
+
+        System.Windows.Forms.DataGridViewRow? row = FindRowById(_currentClientId);
+        if (row is null)
+        {
+            Prompt(
+                "Selecciona un cliente de la tabla.",
+                "CRM1 — Oportunidades",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        OpportunitiesRequested?.Invoke(_currentClientId!.Value, RowDisplayName(row));
     }
 
     /// <summary>

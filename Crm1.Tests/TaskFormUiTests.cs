@@ -680,4 +680,28 @@ public sealed class TaskFormUiTests
             Assert.False(form.SelectTaskById(Guid.NewGuid()));
         });
     }
+
+    // Regresión del 25/11: disponer el formulario con el editor de una celda
+    // de texto abierto (cierre de la aplicación a mitad de edición) rompía
+    // DataGridView al limpiar las columnas.
+
+    [Fact]
+    public void Dispose_while_a_text_cell_editor_is_open_does_not_crash()
+    {
+        UiTestEnvironment.WriteClients(Fixtures.Client("Ana", "12345678Z"));
+        UiTestEnvironment.WriteContacts();
+        UiTestEnvironment.WriteTasks();
+
+        WinFormsSta.Run(() =>
+        {
+            using var form = new TaskForm(new PromptRecorder().Answer);
+            DataGridView grid = FormAccess.Grid(form, "tasksDataGridView");
+
+            // Nuevo abre el desplegable de Acción: se cambia a la celda de
+            // texto de la Descripción y se deja el editor abierto.
+            FormAccess.Click(form, "NewButton_Click");
+            grid.CurrentCell = grid.Rows[0].Cells["descriptionColumn"];
+            grid.BeginEdit(true);
+        });
+    }
 }

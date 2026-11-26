@@ -361,6 +361,101 @@ public sealed class SearchServiceTests
         Assert.Equal(SearchModule.Order, matches[5].Module);
     }
 
+    [Fact]
+    public void Search_OpportunityMatchesByTitle_Description_Status_And_SpanishPrice()
+    {
+        Client ana = NewClient("Ana");
+        var opportunity = new Opportunity
+        {
+            Id = Guid.NewGuid(),
+            Title = "Servidor nuevo para la oficina",
+            Description = "Renovación completa",
+            EstimatedValue = 1234.56m,
+            Status = OpportunityStatus.InProgress,
+            CreatedAt = new DateTime(2026, 11, 10),
+            ExpectedCloseAt = new DateTime(2026, 12, 15),
+            RelatedId = ana.Id,
+            RelatedType = TaskRelatedType.Client
+        };
+
+        SearchMatch Match(string term) => Assert.Single(SearchService.Search(
+            new List<Client> { ana }, new List<Contact>(), Array.Empty<Task>(), Array.Empty<Reminder>(),
+            Array.Empty<Quote>(), Array.Empty<Crm1.WindowsForms.Models.Order>(),
+            new List<Opportunity> { opportunity }, term));
+
+        Assert.Equal(SearchModule.Opportunity, Match("servidor").Module);
+        Assert.Equal(opportunity.Id, Match("servidor").Id);
+        Assert.Equal("Servidor nuevo para la oficina", Match("servidor").DisplayName);
+        Assert.Equal("(Cliente) Ana", Match("renovación").RelatedName);
+        Assert.Equal(OpportunityStatus.InProgress, Match("en curso").Opportunity!.Status);
+        Assert.Single(SearchService.Search(
+            new List<Client> { ana }, new List<Contact>(), Array.Empty<Task>(), Array.Empty<Reminder>(),
+            Array.Empty<Quote>(), Array.Empty<Crm1.WindowsForms.Models.Order>(),
+            new List<Opportunity> { opportunity }, "1.234,56"));
+        Assert.Single(SearchService.Search(
+            new List<Client> { ana }, new List<Contact>(), Array.Empty<Task>(), Array.Empty<Reminder>(),
+            Array.Empty<Quote>(), Array.Empty<Crm1.WindowsForms.Models.Order>(),
+            new List<Opportunity> { opportunity }, "15/12/2026"));
+    }
+
+    [Fact]
+    public void Search_OpportunityAppearsLastInTheModuleOrder()
+    {
+        Client ana = NewClient("Ana");
+        Quote quote = new()
+        {
+            Id = Guid.NewGuid(),
+            QuoteDate = new DateTime(2026, 11, 10),
+            Amount = 100m,
+            Description = "Presupuesto de Ana",
+            RelatedId = ana.Id,
+            RelatedType = TaskRelatedType.Client
+        };
+        var opportunity = new Opportunity
+        {
+            Id = Guid.NewGuid(),
+            Title = "Oportunidad de Ana",
+            CreatedAt = new DateTime(2026, 11, 10),
+            ExpectedCloseAt = new DateTime(2026, 12, 15),
+            RelatedId = ana.Id,
+            RelatedType = TaskRelatedType.Client
+        };
+
+        IReadOnlyList<SearchMatch> matches = SearchService.Search(
+            new List<Client> { ana }, new List<Contact>(), Array.Empty<Task>(), Array.Empty<Reminder>(),
+            new List<Quote> { quote }, Array.Empty<Crm1.WindowsForms.Models.Order>(),
+            new List<Opportunity> { opportunity }, "ana");
+
+        Assert.Equal(3, matches.Count);
+        Assert.Equal(SearchModule.Client, matches[0].Module);
+        Assert.Equal(SearchModule.Quote, matches[1].Module);
+        Assert.Equal(SearchModule.Opportunity, matches[2].Module);
+    }
+
+    [Fact]
+    public void Search_OpportunityWithoutEstimatedValueDoesNotMatchNumbers()
+    {
+        Client ana = NewClient("Ana");
+        var opportunity = new Opportunity
+        {
+            Id = Guid.NewGuid(),
+            Title = "Asesoría",
+            CreatedAt = new DateTime(2026, 11, 10),
+            ExpectedCloseAt = new DateTime(2026, 12, 15),
+            RelatedId = ana.Id,
+            RelatedType = TaskRelatedType.Client
+        };
+
+        Assert.Empty(SearchService.Search(
+            new List<Client> { ana }, new List<Contact>(), Array.Empty<Task>(), Array.Empty<Reminder>(),
+            Array.Empty<Quote>(), Array.Empty<Crm1.WindowsForms.Models.Order>(),
+            new List<Opportunity> { opportunity }, "123"));
+        Assert.Single(SearchService.Search(
+            new List<Client> { ana }, new List<Contact>(), Array.Empty<Task>(), Array.Empty<Reminder>(),
+            Array.Empty<Quote>(), Array.Empty<Crm1.WindowsForms.Models.Order>(),
+            new List<Opportunity> { opportunity }, "asesoría"));
+    }
+
     // Cliente de prueba con datos opcionales.
     private static Client NewClient(
         string firstName,

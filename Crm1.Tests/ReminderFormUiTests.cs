@@ -562,4 +562,24 @@ public sealed class ReminderFormUiTests
             Assert.False(form.SelectReminderById(Guid.NewGuid()));
         });
     }
+
+    // Regresión del 25/11: disponer el formulario con el editor de una celda
+    // de texto abierto (cierre de la aplicación a mitad de edición) rompía
+    // DataGridView al limpiar las columnas.
+
+    [Fact]
+    public void Dispose_while_a_text_cell_editor_is_open_does_not_crash()
+    {
+        UiTestEnvironment.WriteClients(Fixtures.Client("Ana", "12345678Z"));
+        UiTestEnvironment.WriteContacts();
+        UiTestEnvironment.WriteReminders();
+
+        WinFormsSta.Run(() =>
+        {
+            using var form = new ReminderForm(new PromptRecorder().Answer);
+
+            // Nuevo abre el editor sobre la celda de texto del Asunto.
+            FormAccess.Click(form, "NewButton_Click");
+        });
+    }
 }

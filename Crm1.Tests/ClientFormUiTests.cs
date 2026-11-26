@@ -489,6 +489,55 @@ public sealed class ClientFormUiTests
         });
     }
 
+    // Pruebas del botón Oportunidades (abre el módulo filtrado, specs/011 §7).
+
+    [Fact]
+    public void Opportunities_button_without_selection_shows_a_notice()
+    {
+        UiTestEnvironment.WriteClients(Fixtures.Client("Ana", "12345678Z"));
+
+        WinFormsSta.Run(() =>
+        {
+            using var form = new ClientForm();
+            var recorder = new PromptRecorder(DialogResult.OK);
+            form.Prompt = recorder.Answer;
+
+            FormAccess.Click(form, "OpportunitiesButton_Click");
+
+            Assert.Single(recorder.Messages);
+            Assert.Contains("Selecciona un cliente", recorder.Messages[0]);
+            Assert.Equal("CRM1 — Oportunidades", recorder.Captions[0]);
+        });
+    }
+
+    [Fact]
+    public void Opportunities_button_with_a_marked_client_raises_the_event()
+    {
+        Client ana = Fixtures.Client("Ana", "12345678Z");
+        UiTestEnvironment.WriteClients(ana);
+
+        WinFormsSta.Run(() =>
+        {
+            using var form = new ClientForm();
+            form.Prompt = new PromptRecorder().Answer;
+            DataGridView grid = FormAccess.Grid(form, "clientsDataGridView");
+            grid.CurrentCell = grid.Rows[0].Cells["firstNameColumn"];
+
+            Guid? requestedId = null;
+            string? requestedName = null;
+            form.OpportunitiesRequested += (id, name) =>
+            {
+                requestedId = id;
+                requestedName = name;
+            };
+
+            FormAccess.Click(form, "OpportunitiesButton_Click");
+
+            Assert.Equal(ana.Id, requestedId);
+            Assert.Equal("Ana García Pérez", requestedName);
+        });
+    }
+
     // Pruebas del layout de la botonera en dos filas (specs/002 §3): nada se
     // solapa y todo cabe incluso con la ventana de MainForm al mínimo.
 
@@ -625,6 +674,25 @@ public sealed class ClientFormUiTests
             List<Client> saved = UiTestEnvironment.ReadClients();
             Assert.Equal(2, saved.Count);
             Assert.Contains(saved, client => client.Notes == "Nota con filtro");
+        });
+    }
+
+    // Regresión del 25/11: disponer el formulario con el editor de una celda
+    // de texto abierto (cierre de la aplicación a mitad de edición) rompía
+    // DataGridView al limpiar las columnas.
+
+    [Fact]
+    public void Dispose_while_a_text_cell_editor_is_open_does_not_crash()
+    {
+        UiTestEnvironment.WriteClients(Fixtures.Client("Ana", "12345678Z"));
+
+        WinFormsSta.Run(() =>
+        {
+            using var form = new ClientForm();
+            form.Prompt = new PromptRecorder().Answer;
+
+            // Nuevo abre el editor sobre la celda de texto del Nombre.
+            FormAccess.Click(form, "NewButton_Click");
         });
     }
 }

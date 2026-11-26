@@ -39,6 +39,7 @@ partial class MainForm
         this.prospectsMenuItem = new System.Windows.Forms.ToolStripMenuItem();
         this.tasksMenuItem = new System.Windows.Forms.ToolStripMenuItem();
         this.remindersMenuItem = new System.Windows.Forms.ToolStripMenuItem();
+        this.opportunitiesMenuItem = new System.Windows.Forms.ToolStripMenuItem();
         this.quotesMenuItem = new System.Windows.Forms.ToolStripMenuItem();
         this.ordersMenuItem = new System.Windows.Forms.ToolStripMenuItem();
         this.bottomSeparator = new System.Windows.Forms.ToolStripSeparator();
@@ -69,6 +70,7 @@ partial class MainForm
             this.prospectsMenuItem,
             this.tasksMenuItem,
             this.remindersMenuItem,
+            this.opportunitiesMenuItem,
             this.quotesMenuItem,
             this.ordersMenuItem,
             this.bottomSeparator,
@@ -145,6 +147,17 @@ partial class MainForm
         this.remindersMenuItem.Text = "Recordatorios";
         this.remindersMenuItem.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
         this.remindersMenuItem.Click += new System.EventHandler(this.RemindersMenuItem_Click);
+        //
+        // opportunitiesMenuItem
+        //
+        this.opportunitiesMenuItem.AutoSize = false;
+        this.opportunitiesMenuItem.ForeColor = System.Drawing.Color.FromArgb(226, 232, 240);
+        this.opportunitiesMenuItem.Margin = new System.Windows.Forms.Padding(4, 1, 4, 1);
+        this.opportunitiesMenuItem.Padding = new System.Windows.Forms.Padding(8, 0, 0, 0);
+        this.opportunitiesMenuItem.Size = new System.Drawing.Size(212, 40);
+        this.opportunitiesMenuItem.Text = "Oportunidades";
+        this.opportunitiesMenuItem.TextAlign = System.Drawing.ContentAlignment.MiddleLeft;
+        this.opportunitiesMenuItem.Click += new System.EventHandler(this.OpportunitiesMenuItem_Click);
         //
         // quotesMenuItem
         //
@@ -252,6 +265,7 @@ partial class MainForm
     private System.Windows.Forms.ToolStripMenuItem prospectsMenuItem;
     private System.Windows.Forms.ToolStripMenuItem tasksMenuItem;
     private System.Windows.Forms.ToolStripMenuItem remindersMenuItem;
+    private System.Windows.Forms.ToolStripMenuItem opportunitiesMenuItem;
     private System.Windows.Forms.ToolStripMenuItem quotesMenuItem;
     private System.Windows.Forms.ToolStripMenuItem ordersMenuItem;
     private System.Windows.Forms.ToolStripSeparator bottomSeparator;

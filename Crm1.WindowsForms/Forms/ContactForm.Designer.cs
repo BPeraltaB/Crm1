@@ -15,9 +15,14 @@ partial class ContactForm
     /// </summary>
     protected override void Dispose(bool disposing)
     {
-        if (disposing && (components != null))
+        if (disposing)
         {
-            components.Dispose();
+            // Cierra el editor de celda que pueda estar abierto antes de que
+            // la tabla se disponga: DataGridView se rompe al limpiar las
+            // columnas con una edición en curso (cierre de la aplicación a
+            // mitad de edición; regresión del 25/11).
+            contactsDataGridView?.EndEdit();
+            components?.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -41,6 +46,7 @@ partial class ContactForm
         tasksButton = new Button();
         quotesButton = new Button();
         historyButton = new Button();
+        opportunitiesButton = new Button();
         filterPanel = new Panel();
         searchLabel = new Label();
         searchTextBox = new TextBox();
@@ -76,6 +82,7 @@ partial class ContactForm
         buttonPanel.Controls.Add(tasksButton);
         buttonPanel.Controls.Add(quotesButton);
         buttonPanel.Controls.Add(historyButton);
+        buttonPanel.Controls.Add(opportunitiesButton);
         buttonPanel.Dock = DockStyle.Top;
         buttonPanel.Location = new Point(0, 0);
         buttonPanel.Name = "buttonPanel";
@@ -158,7 +165,7 @@ partial class ContactForm
         //
         quotesButton.Location = new Point(276, 47);
         quotesButton.Name = "quotesButton";
-        quotesButton.Size = new Size(150, 35);
+        quotesButton.Size = new Size(120, 35);
         quotesButton.TabIndex = 7;
         quotesButton.Text = "Presupuestos";
         quotesButton.UseVisualStyleBackColor = true;
@@ -166,13 +173,23 @@ partial class ContactForm
         // 
         // convertButton
         // 
-        convertButton.Location = new Point(438, 47);
+        convertButton.Location = new Point(408, 47);
         convertButton.Name = "convertButton";
-        convertButton.Size = new Size(150, 35);
+        convertButton.Size = new Size(130, 35);
         convertButton.TabIndex = 8;
         convertButton.Text = "Convertir en cliente";
         convertButton.UseVisualStyleBackColor = true;
         convertButton.Click += ConvertButton_Click;
+        //
+        // opportunitiesButton
+        //
+        opportunitiesButton.Location = new Point(550, 47);
+        opportunitiesButton.Name = "opportunitiesButton";
+        opportunitiesButton.Size = new Size(120, 35);
+        opportunitiesButton.TabIndex = 9;
+        opportunitiesButton.Text = "Oportunidades";
+        opportunitiesButton.UseVisualStyleBackColor = true;
+        opportunitiesButton.Click += OpportunitiesButton_Click;
         //
         // filterPanel
         //
@@ -351,6 +368,7 @@ partial class ContactForm
     private System.Windows.Forms.Button tasksButton;
     private System.Windows.Forms.Button quotesButton;
     private System.Windows.Forms.Button historyButton;
+    private System.Windows.Forms.Button opportunitiesButton;
     private System.Windows.Forms.Panel filterPanel;
     private System.Windows.Forms.Label searchLabel;
     private System.Windows.Forms.TextBox searchTextBox;

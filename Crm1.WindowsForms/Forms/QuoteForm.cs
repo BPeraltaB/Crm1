@@ -992,7 +992,7 @@ public partial class QuoteForm : System.Windows.Forms.Form
 
             DialogResult second = Prompt(
                 $"Al guardar, {relatedName} se dará de alta en Clientes, desaparecerá de Futuros clientes " +
-                "y sus tareas, recordatorios y presupuestos pasarán a estar vinculados al cliente nuevo.\n\n" +
+                "y sus tareas, recordatorios, presupuestos y oportunidades pasarán a estar vinculados al cliente nuevo.\n\n" +
                 "¿Confirmas la conversión?",
                 "CRM1 — Confirmar conversión",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
@@ -1023,8 +1023,8 @@ public partial class QuoteForm : System.Windows.Forms.Form
             ApplyFilters();
             UpdateAcceptButton();
             Prompt(
-                "Al guardar se dará de alta al cliente, se reasignarán sus tareas, recordatorios y " +
-                "presupuestos y se creará el pedido.",
+                "Al guardar se dará de alta al cliente, se reasignarán sus tareas, recordatorios, " +
+                "presupuestos y oportunidades y se creará el pedido.",
                 "CRM1 — Aceptar presupuesto",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
@@ -1157,7 +1157,7 @@ public partial class QuoteForm : System.Windows.Forms.Form
 
             DialogResult second = Prompt(
                 $"Al guardar, {relatedName} se dará de alta en Clientes, desaparecerá de Futuros clientes " +
-                "y sus tareas, recordatorios y presupuestos pasarán a estar vinculados al cliente nuevo.\n\n" +
+                "y sus tareas, recordatorios, presupuestos y oportunidades pasarán a estar vinculados al cliente nuevo.\n\n" +
                 "¿Confirmas la conversión?",
                 "CRM1 — Confirmar conversión",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
@@ -1457,7 +1457,7 @@ public partial class QuoteForm : System.Windows.Forms.Form
             catch (Exception ex)
             {
                 Prompt(
-                    "El cliente se ha dado de alta, pero sus tareas, recordatorios y presupuestos " +
+                    "El cliente se ha dado de alta, pero sus tareas, recordatorios, presupuestos y oportunidades " +
                     "no se han podido reasignar; no se ha guardado nada más.\n\n" +
                     ex.Message,
                     "CRM1 — Error al guardar",

@@ -27,7 +27,10 @@ public enum SearchModule
     Quote,
 
     /// <summary>Pedido o abono (tabla de OrderForm, specs/009).</summary>
-    Order
+    Order,
+
+    /// <summary>Oportunidad (tabla de OpportunityForm, specs/011).</summary>
+    Opportunity
 }
 
 /// <summary>
@@ -65,6 +68,9 @@ public sealed class SearchMatch
 
     /// <summary>Registro completo encontrado cuando es un pedido o abono.</summary>
     public Order? Order { get; init; }
+
+    /// <summary>Registro completo encontrado cuando es una oportunidad.</summary>
+    public Opportunity? Opportunity { get; init; }
 
     /// <summary>
     /// Registro vinculado con el prefijo del módulo («(Cliente) Ana»), para
@@ -114,6 +120,21 @@ public static class SearchService
         IEnumerable<Quote> quotes,
         IEnumerable<Order> orders,
         string? term)
+        => Search(clients, contacts, tasks, reminders, quotes, orders, Array.Empty<Opportunity>(), term);
+
+    /// <summary>
+    /// Búsqueda global completa con oportunidades (specs/011): igual que la
+    /// anterior con las oportunidades al final del orden de resultados.
+    /// </summary>
+    public static IReadOnlyList<SearchMatch> Search(
+        IEnumerable<Client> clients,
+        IEnumerable<Contact> contacts,
+        IEnumerable<Task> tasks,
+        IEnumerable<Reminder> reminders,
+        IEnumerable<Quote> quotes,
+        IEnumerable<Order> orders,
+        IEnumerable<Opportunity> opportunities,
+        string? term)
     {
         var matches = new List<SearchMatch>();
         string normalizedTerm = NormalizeText(term ?? string.Empty);
@@ -125,7 +146,7 @@ public static class SearchService
         foreach (Client client in clients)
         {
             AddMatch(matches, SearchModule.Client, client.Id,
-                client, null, null, null, null, null,
+                client, null, null, null, null, null, null,
                 BuildDisplayName(client.FirstName, client.LastName1, client.LastName2),
                 ClientFields(client), normalizedTerm);
         }
@@ -133,7 +154,7 @@ public static class SearchService
         foreach (Contact contact in contacts)
         {
             AddMatch(matches, SearchModule.Contact, contact.Id,
-                null, contact, null, null, null, null,
+                null, contact, null, null, null, null, null,
                 BuildDisplayName(contact.FirstName, contact.LastName1, contact.LastName2),
                 ContactFields(contact), normalizedTerm);
         }
@@ -144,7 +165,7 @@ public static class SearchService
         foreach (Task task in tasks)
         {
             AddMatch(matches, SearchModule.Task, task.Id,
-                null, null, task, null, null, null,
+                null, null, task, null, null, null, null,
                 task.Action,
                 TaskFields(task, relatedNames.GetValueOrDefault(task.RelatedId, "—")),
                 normalizedTerm);
@@ -153,7 +174,7 @@ public static class SearchService
         foreach (Reminder reminder in reminders)
         {
             AddMatch(matches, SearchModule.Reminder, reminder.Id,
-                null, null, null, reminder, null, null,
+                null, null, null, reminder, null, null, null,
                 reminder.Subject,
                 ReminderFields(reminder, relatedNames.GetValueOrDefault(reminder.RelatedId, "—")),
                 normalizedTerm);
@@ -162,7 +183,7 @@ public static class SearchService
         foreach (Quote quote in quotes)
         {
             AddMatch(matches, SearchModule.Quote, quote.Id,
-                null, null, null, null, quote, null,
+                null, null, null, null, quote, null, null,
                 QuoteDisplayName(quote),
                 QuoteFields(quote, relatedNames.GetValueOrDefault(quote.RelatedId, "—")),
                 normalizedTerm);
@@ -171,9 +192,18 @@ public static class SearchService
         foreach (Order order in orders)
         {
             AddMatch(matches, SearchModule.Order, order.Id,
-                null, null, null, null, null, order,
+                null, null, null, null, null, order, null,
                 OrderDisplayName(order),
                 OrderFields(order, relatedNames.GetValueOrDefault(order.ClientId, "—")),
+                normalizedTerm);
+        }
+
+        foreach (Opportunity opportunity in opportunities)
+        {
+            AddMatch(matches, SearchModule.Opportunity, opportunity.Id,
+                null, null, null, null, null, null, opportunity,
+                opportunity.Title,
+                OpportunityFields(opportunity, relatedNames.GetValueOrDefault(opportunity.RelatedId, "—")),
                 normalizedTerm);
         }
 
@@ -210,6 +240,7 @@ public static class SearchService
         Reminder? reminder,
         Quote? quote,
         Order? order,
+        Opportunity? opportunity,
         string displayName,
         (string Label, string Value)[] fields,
         string normalizedTerm)
@@ -240,7 +271,8 @@ public static class SearchService
                 Reminder = reminder,
                 Quote = quote,
                 Order = order,
-                RelatedName = module is SearchModule.Task or SearchModule.Reminder or SearchModule.Quote or SearchModule.Order
+                Opportunity = opportunity,
+                RelatedName = module is SearchModule.Task or SearchModule.Reminder or SearchModule.Quote or SearchModule.Order or SearchModule.Opportunity
                     ? fields.FirstOrDefault(field => field.Label == "Cliente/Futuro cliente" || field.Label == "Cliente").Value
                     : string.Empty
             });
@@ -345,6 +377,26 @@ public static class SearchService
         ("Referencia", order.Reference),
         ("Descripción", order.Description),
         ("Cliente", relatedName)
+    };
+
+    // Campos visibles de una oportunidad (specs/011), con sus etiquetas; el
+    // vínculo se busca por su nombre resuelto y el valor estimado en formato
+    // español (vacío = sin valor, no se busca).
+    private static (string Label, string Value)[] OpportunityFields(Opportunity opportunity, string relatedName) => new[]
+    {
+        ("Título", opportunity.Title),
+        ("Descripción", opportunity.Description),
+        ("Valor estimado", opportunity.EstimatedValue is decimal value ? SpanishPrice.Format(value) : string.Empty),
+        ("Estado", opportunity.Status switch
+        {
+            OpportunityStatus.InProgress => "En curso",
+            OpportunityStatus.Won => "Ganada",
+            OpportunityStatus.Lost => "Perdida",
+            _ => "Nueva"
+        }),
+        ("Fecha de creación", opportunity.CreatedAt.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)),
+        ("Cierre previsto", opportunity.ExpectedCloseAt.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)),
+        ("Cliente/Futuro cliente", relatedName)
     };
 
     // Nombre para mostrar de un presupuesto: descripción, referencia o una

@@ -488,6 +488,57 @@ public sealed class ContactFormUiTests
         });
     }
 
+    // Pruebas del botón Oportunidades (abre el módulo filtrado, specs/011 §7).
+
+    [Fact]
+    public void Opportunities_button_without_selection_shows_a_notice()
+    {
+        UiTestEnvironment.WriteClients(Fixtures.Client("Ana", "12345678Z"));
+        UiTestEnvironment.WriteContacts(Fixtures.Contact("Elena"));
+
+        WinFormsSta.Run(() =>
+        {
+            using var form = new ContactForm();
+            var recorder = new PromptRecorder(DialogResult.OK);
+            form.Prompt = recorder.Answer;
+
+            FormAccess.Click(form, "OpportunitiesButton_Click");
+
+            Assert.Single(recorder.Messages);
+            Assert.Contains("Selecciona un futuro cliente", recorder.Messages[0]);
+            Assert.Equal("CRM1 — Oportunidades", recorder.Captions[0]);
+        });
+    }
+
+    [Fact]
+    public void Opportunities_button_with_a_marked_contact_raises_the_event()
+    {
+        Contact elena = Fixtures.Contact("Elena");
+        UiTestEnvironment.WriteClients(Fixtures.Client("Ana", "12345678Z"));
+        UiTestEnvironment.WriteContacts(elena);
+
+        WinFormsSta.Run(() =>
+        {
+            using var form = new ContactForm();
+            form.Prompt = new PromptRecorder().Answer;
+            DataGridView grid = FormAccess.Grid(form, "contactsDataGridView");
+            grid.CurrentCell = grid.Rows[0].Cells["firstNameColumn"];
+
+            Guid? requestedId = null;
+            string? requestedName = null;
+            form.OpportunitiesRequested += (id, name) =>
+            {
+                requestedId = id;
+                requestedName = name;
+            };
+
+            FormAccess.Click(form, "OpportunitiesButton_Click");
+
+            Assert.Equal(elena.Id, requestedId);
+            Assert.Equal("Elena", requestedName);
+        });
+    }
+
     // Pruebas del layout de la botonera en dos filas (specs/003 §3): nada se
     // solapa y todo cabe incluso con la ventana de MainForm al mínimo.
 
@@ -547,6 +598,26 @@ public sealed class ContactFormUiTests
 
             // Las filas ocultas por la búsqueda se conservan al guardar.
             Assert.Equal(2, UiTestEnvironment.ReadContacts().Count);
+        });
+    }
+
+    // Regresión del 25/11: disponer el formulario con el editor de una celda
+    // de texto abierto (cierre de la aplicación a mitad de edición) rompía
+    // DataGridView al limpiar las columnas.
+
+    [Fact]
+    public void Dispose_while_a_text_cell_editor_is_open_does_not_crash()
+    {
+        UiTestEnvironment.WriteClients(Fixtures.Client("Ana", "12345678Z"));
+        UiTestEnvironment.WriteContacts(Fixtures.Contact("Elena"));
+
+        WinFormsSta.Run(() =>
+        {
+            using var form = new ContactForm();
+            form.Prompt = new PromptRecorder().Answer;
+
+            // Nuevo abre el editor sobre la celda de texto del Nombre.
+            FormAccess.Click(form, "NewButton_Click");
         });
     }
 }

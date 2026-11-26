@@ -298,4 +298,27 @@ public sealed class OrderFormUiTests
             Assert.False(form.SelectOrderById(Guid.NewGuid()));
         });
     }
+
+    // Regresión del 25/11: disponer el formulario con el editor de una celda
+    // de texto abierto (cierre de la aplicación a mitad de edición) rompía
+    // DataGridView al limpiar las columnas.
+
+    [Fact]
+    public void Dispose_while_a_text_cell_editor_is_open_does_not_crash()
+    {
+        UiTestEnvironment.WriteClients(Fixtures.Client("Ana", "12345678Z"));
+        UiTestEnvironment.WriteOrders();
+
+        WinFormsSta.Run(() =>
+        {
+            using var form = new OrderForm(new PromptRecorder().Answer);
+            DataGridView grid = FormAccess.Grid(form, "ordersDataGridView");
+
+            // Nuevo abre el calendario de la Fecha: se cambia a la celda de
+            // texto de la Referencia y se deja el editor abierto.
+            FormAccess.Click(form, "NewButton_Click");
+            grid.CurrentCell = grid.Rows[0].Cells["referenceColumn"];
+            grid.BeginEdit(true);
+        });
+    }
 }

@@ -78,6 +78,7 @@ public partial class SearchForm : System.Windows.Forms.Form
         List<Reminder> reminders;
         List<Quote> quotes;
         List<Order> orders;
+        List<Opportunity> opportunities;
         try
         {
             clients = _dataStore.LoadClients();
@@ -86,6 +87,7 @@ public partial class SearchForm : System.Windows.Forms.Form
             reminders = _dataStore.LoadReminders();
             quotes = _dataStore.LoadQuotes();
             orders = _dataStore.LoadOrders();
+            opportunities = _dataStore.LoadOpportunities();
         }
         catch (Exception ex)
         {
@@ -97,10 +99,10 @@ public partial class SearchForm : System.Windows.Forms.Form
             return;
         }
 
-        foreach (SearchMatch match in SearchService.Search(clients, contacts, tasks, reminders, quotes, orders, term))
+        foreach (SearchMatch match in SearchService.Search(clients, contacts, tasks, reminders, quotes, orders, opportunities, term))
         {
             if (match.Module is SearchModule.Task or SearchModule.Reminder
-                or SearchModule.Quote or SearchModule.Order)
+                or SearchModule.Quote or SearchModule.Order or SearchModule.Opportunity)
             {
                 AddTaskResultRow(match);
             }
@@ -168,9 +170,9 @@ public partial class SearchForm : System.Windows.Forms.Form
     }
 
     /// <summary>
-    /// Añade un resultado de tarea, recordatorio, presupuesto o pedido a la
-    /// tabla inferior: tipo, título o asunto, registro vinculado con su
-    /// prefijo, fecha y estado.
+    /// Añade un resultado de tarea, recordatorio, presupuesto, pedido u
+    /// oportunidad a la tabla inferior: tipo, título o asunto, registro
+    /// vinculado con su prefijo, fecha y estado.
     /// </summary>
     private void AddTaskResultRow(SearchMatch match)
     {
@@ -214,6 +216,22 @@ public partial class SearchForm : System.Windows.Forms.Form
                 match.RelatedName,
                 order.OrderDate.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
                 string.Empty);
+        }
+        else if (match.Module == SearchModule.Opportunity)
+        {
+            Opportunity opportunity = match.Opportunity!;
+            index = tasksDataGridView.Rows.Add(
+                "Oportunidad",
+                opportunity.Title,
+                match.RelatedName,
+                opportunity.CreatedAt.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),
+                opportunity.Status switch
+                {
+                    OpportunityStatus.InProgress => "En curso",
+                    OpportunityStatus.Won => "Ganada",
+                    OpportunityStatus.Lost => "Perdida",
+                    _ => "Nueva"
+                });
         }
         else
         {

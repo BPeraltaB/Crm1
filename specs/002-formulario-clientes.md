@@ -16,7 +16,7 @@ Formulario del módulo de clientes: tabla con todos los campos del cliente y bot
 - Panel superior (`buttonPanel`, 100 px, fondo #F3F4F6) con la botonera en **dos filas** (decisión del 19/11: en una sola, los botones del registro caían fuera de pantalla en ventanas normales — el área central mide ventana − 220 px de menú):
 
   - **Fila 1 — gestión** (y=12): Nuevo, Modificar, Eliminar, Guardar y Cancelar (120×35 en 12, 144, 276, 408 y 540).
-  - **Fila 2 — registro marcado** (y=47): Tareas, Historial, Presupuestos y Pedidos (12, 144, 276 y 438; Presupuestos de 150 px).
+  - **Fila 2 — registro marcado** (y=47): Tareas, Historial, Presupuestos, Pedidos y Oportunidades (12, 144, 276, 408 y 540; todos de 120 px). Al añadir «Oportunidades» (25/11, specs/011 §6) se reempaquetó la fila: Presupuestos pasó de 150 a 120 px y Pedidos se movió de 438 a 408 para que los cinco botones quepan en el ancho mínimo.
 
 | Control (código)  | Texto     | Estado       |
 |-------------------|-----------|--------------|
@@ -29,6 +29,7 @@ Formulario del módulo de clientes: tabla con todos los campos del cliente y bot
 | `quotesButton`    | Presupuestos | Implementado (filtra specs/009 §7) |
 | `ordersButton`    | Pedidos   | Implementado (filtra specs/009 §7) |
 | `historyButton`   | Historial | Implementado (abre specs/010 §4) |
+| `opportunitiesButton` | Oportunidades | Implementado (filtra specs/011 §6) |
 
 - **Regresión de layout**: una prueba de interfaz recorre los botones de la botonera y comprueba que ninguno se solapa con otro y que todos caben en el ancho del área central con la ventana de `MainForm` al mínimo (900 px − 220 px = 680 px); cubre los bugs del 17/11 (solape Presupuestos/Convertir) y del 19/11 (Historial fuera de pantalla).
 
@@ -65,7 +66,7 @@ Formulario del módulo de clientes: tabla con todos los campos del cliente y bot
 - **Modificar**: activa las celdas de la **fila seleccionada** para reescribir las que se quiera (si no hay selección, aviso). Solo hay **una fila en edición a la vez**, rastreada por referencia a la fila.
 - **Cancelar**: descarta la edición en curso — una fila nueva se elimina y una modificada vuelve a los valores de la instantánea tomada al activarla — y recalcula si quedan otros cambios pendientes comparando con la última copia guardada.
 - **Eliminar** (skill «borrar»): pide confirmación Sí/No **solo con el nombre** («¿Seguro que quieres eliminar a Juan García López?») y quita la fila de la tabla. La eliminación es **en memoria**: se hace permanente al pulsar Guardar; salir sin guardar deja el archivo intacto. Actúa sobre el cliente actual (aviso si no hay selección), está inactivo durante la edición y, si la fila eliminada era la marcada, la marca se limpia.
-- **Estados de la botonera**: sin edición → Nuevo/Modificar/Eliminar/Tareas/Presupuestos/Pedidos/Historial/Guardar activos y Cancelar inactivo; en edición → Nuevo/Modificar/Eliminar/Tareas/Presupuestos/Pedidos/Historial inactivos y Cancelar activo; error de carga (catálogo o JSON) → todo inactivo. La ordenación por cabeceras se bloquea durante la edición.
+- **Estados de la botonera**: sin edición → Nuevo/Modificar/Eliminar/Tareas/Presupuestos/Pedidos/Historial/Oportunidades/Guardar activos y Cancelar inactivo; en edición → Nuevo/Modificar/Eliminar/Tareas/Presupuestos/Pedidos/Historial/Oportunidades inactivos y Cancelar activo; error de carga (catálogo o JSON) → todo inactivo. La ordenación por cabeceras se bloquea durante la edición.
 - **Filas deshabilitadas durante la edición**: mientras hay una fila activa, las demás se ven atenuadas en gris y no se pueden seleccionar (ni con clic ni con teclado: la selección y la celda actual vuelven a la fila en edición); se rehabilitan al guardar con éxito o al cancelar.
 - **Cliente actual (skill «seleccionar-cliente»)**: un clic en cualquier celda de una fila (o el teclado) la marca como cliente actual, rastreado **por identificador** (nunca por índice) y expuesto como `CurrentClient`/`CurrentClientId` para acciones futuras. Sin selección no hay cliente actual; la fila marcada se ve rodeada por un **borde grueso** (la marca visual del patrón, también en la fila en edición); si la fila marcada desaparece, la marca se limpia; tras Guardar, la marca se mantiene sobre el mismo identificador. **Modificar actúa sobre el cliente actual** (aviso si no hay ninguno marcado).
 - **Tareas** (specs/005 §7): con un cliente marcado, abre el módulo de Tareas embebido en MainForm **filtrado** a sus tareas (evento `TasksRequested` con identificador y nombre; sin acoplar formularios). Sin selección → aviso; inactivo durante la edición o con error de carga.
