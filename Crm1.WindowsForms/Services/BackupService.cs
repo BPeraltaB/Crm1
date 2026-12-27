@@ -1,11 +1,12 @@
+using Microsoft.Data.Sqlite;
+
 namespace Crm1.WindowsForms.Services;
 
 /// <summary>
 /// Copia de seguridad diaria de la base de datos (specs/008): antes de abrir
 /// la aplicación se copia Data/crm1.db a Data/backup/crm1-AAAA-MM-DD.db, una
 /// copia por día (la del día se sobreescribe) conservando las últimas
-/// <see cref="KeepCount"/>. Un fallo se comunica al usuario, pero nunca
-/// impide trabajar (constitución, punto 5: visible, nunca silencioso).
+/// <see cref="KeepCount"/>. Una base dañada no sustituye las copias válidas.
 /// </summary>
 public static class BackupService
 {
@@ -25,17 +26,43 @@ public static class BackupService
             return false;
         }
 
+        // El origen se abre sin permiso de escritura. Se distingue un fallo
+        // de integridad de un problema en la carpeta de copias.
+        using var source = SqlDataStore.CreateConnection(databasePath, SqliteOpenMode.ReadOnly);
+        try
+        {
+            source.Open();
+            SqlDataStore.VerifyDatabase(source, forBackup: true);
+        }
+        catch (SqliteException ex)
+        {
+            throw new InvalidDataException(SqlDataStore.RecoveryMessage, ex);
+        }
+
         Directory.CreateDirectory(backupDirectory);
         string backupPath = Path.Combine(backupDirectory, $"crm1-{today:yyyy-MM-dd}.db");
+        string temporaryPath = Path.Combine(backupDirectory, $"{Guid.NewGuid():N}.tmp");
 
         try
         {
-            File.Copy(databasePath, backupPath, overwrite: true);
+            // SQLite incluye las transacciones confirmadas aunque sigan en el
+            // diario. Solo se publica la imagen completa tras verificarla.
+            using (var copy = SqlDataStore.CreateConnection(temporaryPath, SqliteOpenMode.ReadWriteCreate))
+            {
+                copy.Open();
+                source.BackupDatabase(copy);
+                SqlDataStore.VerifyDatabase(copy, forBackup: true);
+            }
+            File.Move(temporaryPath, backupPath, overwrite: true);
         }
         catch (Exception ex)
         {
             throw new InvalidOperationException(
                 $"No se ha podido copiar la base de datos a '{backupPath}'.", ex);
+        }
+        finally
+        {
+            File.Delete(temporaryPath);
         }
 
         DeleteOldBackups(backupDirectory);

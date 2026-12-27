@@ -44,18 +44,10 @@ public sealed partial class SqlDataStore : IDataStore
     public string DatabasePath => _databasePath;
 
     /// <inheritdoc/>
-    public List<Client> LoadClients() => Execute(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        return LoadTable(connection, "Clients", MapClient);
-    });
+    public List<Client> LoadClients() => ReadTable("Clients", MapClient);
 
     /// <inheritdoc/>
-    public List<Contact> LoadContacts() => Execute(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        return LoadTable(connection, "Contacts", MapContact);
-    });
+    public List<Contact> LoadContacts() => ReadTable("Contacts", MapContact);
 
     /// <inheritdoc/>
     public void SaveClients(List<Client> clients) => Execute<object?>(connection =>
@@ -64,6 +56,7 @@ public sealed partial class SqlDataStore : IDataStore
         using SqliteTransaction transaction = connection.BeginTransaction();
         try
         {
+            CheckRemovedIds(connection, transaction, "Clients", clients.Select(client => client.Id));
             ExecuteNonQuery(connection, transaction, "DELETE FROM Clients");
             foreach (Client client in clients)
             {
@@ -86,6 +79,7 @@ public sealed partial class SqlDataStore : IDataStore
         using SqliteTransaction transaction = connection.BeginTransaction();
         try
         {
+            CheckRemovedIds(connection, transaction, "Contacts", contacts.Select(contact => contact.Id));
             ExecuteNonQuery(connection, transaction, "DELETE FROM Contacts");
             foreach (Contact contact in contacts)
             {
@@ -102,8 +96,7 @@ public sealed partial class SqlDataStore : IDataStore
     });
 
     // Crea las tablas si no existen y ejecuta la migración única de los JSON.
-    // Se llama en cada operación: si el archivo se renueva en disco, cualquier
-    // instancia antigua vuelve a dejarlo listo en vez de fallar.
+    // Se llama al abrir el almacén, al escribir y al crear un archivo nuevo.
     private void EnsureSchemaAndMigrate(SqliteConnection connection)
     {
         using (var command = connection.CreateCommand())
@@ -253,110 +246,37 @@ public sealed partial class SqlDataStore : IDataStore
     /// una lista vacía (primera ejecución); una base ilegible lanza una
     /// excepción visible (constitución, punto 5).
     /// </summary>
-    public List<Task> LoadTasks() => Execute(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        var tasks = new List<Task>();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Id, Action, Description, DueDate, Status, Priority, RelatedId, RelatedType FROM Tasks";
-        using SqliteDataReader reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            tasks.Add(MapTask(reader));
-        }
-        return tasks;
-    });
+    public List<Task> LoadTasks() => ReadTable("Tasks", MapTask);
 
     /// <summary>
     /// Guarda las tareas reemplazando el contenido de la tabla Tasks en una
     /// transacción (borrado e inserciones): un fallo no deja cambios a medias
     /// (specs/005 y specs/006). La tabla es independiente de Clients y Contacts.
     /// </summary>
-    public void SaveTasks(List<Task> tasks) => Execute<object?>(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        using SqliteTransaction transaction = connection.BeginTransaction();
-        try
-        {
-            ExecuteNonQuery(connection, transaction, "DELETE FROM Tasks");
-            foreach (Task task in tasks)
-            {
-                InsertTaskRow(connection, transaction, task);
-            }
-            transaction.Commit();
-            return null;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
-    });
+    public void SaveTasks(List<Task> tasks) =>
+        ReplaceRelatedRows("Tasks", tasks, InsertTaskRow, checkOwners: false);
 
     /// <summary>
     /// Carga los recordatorios guardados (specs/007). Una base sin
     /// recordatorios devuelve una lista vacía; una base ilegible lanza una
     /// excepción visible (constitución, punto 5).
     /// </summary>
-    public List<Reminder> LoadReminders() => Execute(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        var reminders = new List<Reminder>();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Id, Subject, RemindAt, Status, RelatedId, RelatedType FROM Reminders";
-        using SqliteDataReader reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            reminders.Add(MapReminder(reader));
-        }
-        return reminders;
-    });
+    public List<Reminder> LoadReminders() => ReadTable("Reminders", MapReminder);
 
     /// <summary>
     /// Guarda los recordatorios reemplazando el contenido de la tabla
     /// Reminders en una transacción (specs/007 y specs/006). La tabla es
     /// independiente de las demás.
     /// </summary>
-    public void SaveReminders(List<Reminder> reminders) => Execute<object?>(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        using SqliteTransaction transaction = connection.BeginTransaction();
-        try
-        {
-            ExecuteNonQuery(connection, transaction, "DELETE FROM Reminders");
-            foreach (Reminder reminder in reminders)
-            {
-                InsertReminderRow(connection, transaction, reminder);
-            }
-            transaction.Commit();
-            return null;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
-    });
+    public void SaveReminders(List<Reminder> reminders) =>
+        ReplaceRelatedRows("Reminders", reminders, InsertReminderRow, checkOwners: false);
 
     /// <summary>
     /// Carga las oportunidades guardadas (specs/011). Una base sin ellas
     /// devuelve una lista vacía; una base ilegible lanza una excepción
     /// visible (constitución, punto 5).
     /// </summary>
-    public List<Opportunity> LoadOpportunities() => Execute(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        var opportunities = new List<Opportunity>();
-        using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT Id, Title, Description, EstimatedValue, Status, CreatedAt, ExpectedCloseAt, RelatedId, RelatedType FROM Opportunities";
-        using SqliteDataReader reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            opportunities.Add(MapOpportunity(reader));
-        }
-        return opportunities;
-    });
+    public List<Opportunity> LoadOpportunities() => ReadTable("Opportunities", MapOpportunity);
 
     /// <summary>
     /// Guarda las oportunidades reemplazando el contenido de la tabla
@@ -364,26 +284,8 @@ public sealed partial class SqlDataStore : IDataStore
     /// independiente de las demás; el valor estimado viaja como texto en
     /// cultura invariable (cadena vacía = sin valor).
     /// </summary>
-    public void SaveOpportunities(List<Opportunity> opportunities) => Execute<object?>(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        using SqliteTransaction transaction = connection.BeginTransaction();
-        try
-        {
-            ExecuteNonQuery(connection, transaction, "DELETE FROM Opportunities");
-            foreach (Opportunity opportunity in opportunities)
-            {
-                InsertOpportunityRow(connection, transaction, opportunity);
-            }
-            transaction.Commit();
-            return null;
-        }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
-    });
+    public void SaveOpportunities(List<Opportunity> opportunities) =>
+        ReplaceRelatedRows("Opportunities", opportunities, InsertOpportunityRow, checkOwners: false);
 
     // Convierte una fila de la tabla Opportunities (specs/011): fechas ISO,
     // enums como nombre del valor y valor estimado en cultura invariable
@@ -457,11 +359,7 @@ public sealed partial class SqlDataStore : IDataStore
     /// devuelve una lista vacía; una base ilegible lanza una excepción
     /// visible (constitución, punto 5).
     /// </summary>
-    public List<Quote> LoadQuotes() => Execute(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        return LoadTable(connection, "Quotes", MapQuote);
-    });
+    public List<Quote> LoadQuotes() => ReadTable("Quotes", MapQuote);
 
     /// <summary>
     /// Guarda los presupuestos reemplazando el contenido de la tabla Quotes
@@ -495,11 +393,7 @@ public sealed partial class SqlDataStore : IDataStore
     /// devuelve una lista vacía; una base ilegible lanza una excepción
     /// visible (constitución, punto 5).
     /// </summary>
-    public List<Order> LoadOrders() => Execute(connection =>
-    {
-        EnsureSchemaAndMigrate(connection);
-        return LoadTable(connection, "Orders", MapOrder);
-    });
+    public List<Order> LoadOrders() => ReadTable("Orders", MapOrder);
 
     /// <summary>
     /// Guarda los pedidos y abonos reemplazando el contenido de la tabla
@@ -511,6 +405,7 @@ public sealed partial class SqlDataStore : IDataStore
         using SqliteTransaction transaction = connection.BeginTransaction();
         try
         {
+            CheckRemovedIds(connection, transaction, "Orders", orders.Select(order => order.Id));
             ExecuteNonQuery(connection, transaction, "DELETE FROM Orders");
             foreach (Order order in orders)
             {
@@ -594,7 +489,7 @@ public sealed partial class SqlDataStore : IDataStore
 
     // Abre una conexión (creando antes la carpeta) y ejecuta la acción. Cualquier
     // fallo se convierte en un error visible (constitución, punto 5).
-    private T Execute<T>(Func<SqliteConnection, T> action)
+    private T Execute<T>(Func<SqliteConnection, T> action, bool readOnly = false)
     {
         try
         {
@@ -604,10 +499,28 @@ public sealed partial class SqlDataStore : IDataStore
                 Directory.CreateDirectory(directory);
             }
 
-            // Sin agrupación de conexiones: el archivo no queda bloqueado.
-            using var connection = new SqliteConnection($"Data Source={_databasePath};Pooling=False");
+            bool existing = File.Exists(_databasePath);
+            SqliteOpenMode mode = !existing ? SqliteOpenMode.ReadWriteCreate
+                : readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWrite;
+            using var connection = CreateConnection(_databasePath, mode);
             connection.Open();
+            if (existing && !readOnly)
+            {
+                VerifyDatabase(connection);
+            }
+            else if (!existing && readOnly)
+            {
+                EnsureSchemaAndMigrate(connection);
+            }
             return action(connection);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new InvalidOperationException(RecoveryMessage, ex);
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26) // SQLITE_CORRUPT o SQLITE_NOTADB
+        {
+            throw new InvalidOperationException(RecoveryMessage, ex);
         }
         catch (InvalidOperationException)
         {
@@ -620,6 +533,11 @@ public sealed partial class SqlDataStore : IDataStore
         }
     }
 
+    // La apertura del almacén y las escrituras verifican la integridad.
+    // Leer una tabla no debe examinar toda la base por cada tecla de Búsqueda.
+    private List<T> ReadTable<T>(string table, Func<SqliteDataReader, T> map) =>
+        Execute(connection => LoadTable(connection, table, map), readOnly: true);
+
     // Carga todas las filas de una tabla y las convierte con el mapeador.
     private static List<T> LoadTable<T>(SqliteConnection connection, string table, Func<SqliteDataReader, T> map,
         SqliteTransaction? transaction = null)
@@ -631,6 +549,10 @@ public sealed partial class SqlDataStore : IDataStore
         {
             "Clients" or "Contacts" =>
                 "SELECT Id, FirstName, LastName1, LastName2, TaxId, Phone, Email, Address, PostalCode, City, Province, Notes, RegistrationDate, Status FROM " + table,
+            "Tasks" => "SELECT Id, Action, Description, DueDate, Status, Priority, RelatedId, RelatedType FROM Tasks",
+            "LegacyTasks" => "SELECT Id, Title, Description, DueDate, Status, Priority, RelatedId, RelatedType FROM Tasks",
+            "Reminders" => "SELECT Id, Subject, RemindAt, Status, RelatedId, RelatedType FROM Reminders",
+            "Opportunities" => "SELECT Id, Title, Description, EstimatedValue, Status, CreatedAt, ExpectedCloseAt, RelatedId, RelatedType FROM Opportunities",
             "Quotes" => "SELECT Id, QuoteDate, Amount, Reference, Description, Status, RelatedId, RelatedType, OrderId FROM Quotes",
             "Orders" => "SELECT Id, Kind, OrderDate, Amount, Reference, Description, ClientId FROM Orders",
             _ => throw new ArgumentOutOfRangeException(nameof(table))

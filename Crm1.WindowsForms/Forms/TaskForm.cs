@@ -231,12 +231,16 @@ public partial class TaskForm : System.Windows.Forms.Form
     /// </summary>
     private void LoadTasks()
     {
+        if (_dataStore is null)
+        {
+            return;
+        }
         List<Task> tasks;
         List<Client> clients;
         List<Contact> contacts;
         try
         {
-            tasks = _dataStore!.LoadTasks();
+            tasks = _dataStore.LoadTasks();
             clients = _dataStore.LoadClients();
             contacts = _dataStore.LoadContacts();
         }
@@ -712,7 +716,6 @@ public partial class TaskForm : System.Windows.Forms.Form
             {
                 tasks[i].Id = Guid.NewGuid();
             }
-            tasksDataGridView.Rows[rowIndexes[i]].Tag = tasks[i].Id;
         }
 
         try
@@ -720,7 +723,12 @@ public partial class TaskForm : System.Windows.Forms.Form
             // Con el filtro activo, las tareas ocultas se conservan: guardar
             // escribe las visibles más las de los demás registros.
             List<Task> tasksToSave = _hiddenTasks.Concat(tasks).ToList();
-            _dataStore!.SaveTasks(tasksToSave);
+            _dataStore!.SaveTaskChanges(tasksToSave);
+        }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
         }
         catch (Exception ex)
         {
@@ -732,6 +740,11 @@ public partial class TaskForm : System.Windows.Forms.Form
             return;
         }
 
+        // Hasta confirmar, Cancelar debe reconocer las altas sin guardar.
+        for (int i = 0; i < tasks.Count; i++)
+        {
+            tasksDataGridView.Rows[rowIndexes[i]].Tag = tasks[i].Id;
+        }
         _savedTasks = tasks;
         _dirty = false;
         _lastDatabaseStamp = GetDatabaseStamp();
@@ -1082,7 +1095,7 @@ public partial class TaskForm : System.Windows.Forms.Form
     {
         Prompt(
             "No se pudo leer la base de datos de tareas (Data/crm1.db).\n\n" +
-            "La tabla se muestra vacía y los botones quedan desactivados.\n\n" +
+            "Los botones de gestión quedan desactivados.\n\n" +
             ex.Message,
             "CRM1 — Error de datos",
             MessageBoxButtons.OK, MessageBoxIcon.Error);

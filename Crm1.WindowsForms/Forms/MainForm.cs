@@ -19,10 +19,25 @@ public partial class MainForm : System.Windows.Forms.Form
     private HistoryForm? historyForm;
     private OpportunityForm? opportunityForm;
 
-    public MainForm()
+    private readonly bool _databaseAvailable;
+
+    public MainForm() : this(true)
+    {
+    }
+
+    internal MainForm(bool databaseAvailable)
     {
         // Inicializa los componentes definidos en el diseñador.
         InitializeComponent();
+        _databaseAvailable = databaseAvailable;
+        if (!_databaseAvailable)
+        {
+            foreach (var item in menuStrip.Items.OfType<ToolStripMenuItem>())
+            {
+                item.Enabled = item == exitMenuItem;
+            }
+            statusLabelApp.Text = "CRM1 — Base de datos no disponible";
+        }
 
         // Aplica el tema oscuro al menú lateral.
         menuStrip.Renderer = new DarkMenuRenderer();
@@ -548,6 +563,10 @@ public partial class MainForm : System.Windows.Forms.Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        if (!_databaseAvailable)
+        {
+            return;
+        }
         ShowRemindersDueOnOpen();
         ProcessQuoteExpiryNotices();
     }
@@ -660,6 +679,10 @@ public partial class MainForm : System.Windows.Forms.Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
+        if (!_databaseAvailable)
+        {
+            return;
+        }
 
         // Módulos embebidos con cambios sin guardar.
         var unsavedModules = new List<string>();

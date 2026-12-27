@@ -51,6 +51,7 @@ Decisiones del usuario (25/11/2026): vínculo a cliente **o** futuro cliente (co
 
 - Tabla `Opportunities` en `Data/crm1.db` (specs/006): `Id`, `Title`, `Description`, `EstimatedValue` (TEXT en cultura invariable, cadena vacía = sin valor), `Status`, `CreatedAt` y `ExpectedCloseAt` (ISO `yyyy-MM-dd`), `RelatedId` y `RelatedType`. `LoadOpportunities`/`SaveOpportunities` transaccionales (DELETE+INSERT), fuera de `IDataStore`. Sin migración: dato nuevo.
 - **Revinculación**: `RelinkRelatedRecords(prospectId, clientId)` reasigna también las `Opportunities` del futuro convertido (transacción con Tasks, Reminders y Quotes); los mensajes de conversión de ContactForm y QuoteForm lo mencionan.
+- Las oportunidades impiden eliminar a su titular. `SaveOpportunityChanges` comprueba los titulares en la transacción y permite cancelar el alta si el vínculo dejó de ser válido.
 - Un fallo de lectura o escritura es un error visible; salir sin guardar nunca toca la base (constitución, punto 5).
 
 ## 6. Menú y vistas por registro

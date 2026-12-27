@@ -225,11 +225,15 @@ public partial class OrderForm : System.Windows.Forms.Form
     /// </summary>
     private void LoadOrders()
     {
+        if (_dataStore is null)
+        {
+            return;
+        }
         List<Order> orders;
         List<Client> clients;
         try
         {
-            orders = _dataStore!.LoadOrders();
+            orders = _dataStore.LoadOrders();
             clients = _dataStore.LoadClients();
         }
         catch (Exception ex)
@@ -672,6 +676,21 @@ public partial class OrderForm : System.Windows.Forms.Form
             return;
         }
 
+        try
+        {
+            _dataStore!.CheckOrderDeletion((Guid)row.Tag!);
+        }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
+        }
+        catch (InvalidOperationException ex)
+        {
+            Prompt(ex.Message, "CRM1 — Eliminar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
         // Confirmación antes de eliminar, identificando el movimiento por su
         // tipo, precio y cliente (specs/009 §4.1).
         DialogResult result = Prompt(
@@ -856,6 +875,11 @@ public partial class OrderForm : System.Windows.Forms.Form
         try
         {
             (orders, clients) = _dataStore!.SaveOrderChanges(_savedOrders, orders);
+        }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
         }
         catch (Exception ex)
         {
@@ -1133,7 +1157,7 @@ public partial class OrderForm : System.Windows.Forms.Form
     {
         Prompt(
             "No se pudo leer la base de datos de pedidos (Data/crm1.db).\n\n" +
-            "La tabla se muestra vacía y los botones quedan desactivados.\n\n" +
+            "Los botones de gestión quedan desactivados.\n\n" +
             ex.Message,
             "CRM1 — Error de datos",
             MessageBoxButtons.OK, MessageBoxIcon.Error);

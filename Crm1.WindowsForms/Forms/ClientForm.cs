@@ -23,7 +23,7 @@ public partial class ClientForm : System.Windows.Forms.Form
     // Color del texto de las filas deshabilitadas mientras hay edición abierta.
     private static readonly System.Drawing.Color DisabledRowTextColor = System.Drawing.Color.FromArgb(156, 163, 175);
 
-    private readonly SqlDataStore _dataStore;
+    private SqlDataStore? _dataStore;
     private readonly PostalCodeCatalog? _catalog;
     private readonly ClientService? _clientService;
 
@@ -154,14 +154,18 @@ public partial class ClientForm : System.Windows.Forms.Form
     /// guardados. Si algo falla, todos los botones de gestión quedan inactivos
     /// para no sobrescribir datos (constitución, punto 5).
     /// </summary>
-    public ClientForm()
+    public ClientForm() : this(null)
+    {
+    }
+
+    internal ClientForm(Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult>? prompt)
     {
         InitializeComponent();
 
         // En la aplicación los diálogos son MessageBox con este formulario
         // como dueño (costura de pruebas: ver el comentario de la propiedad).
-        Prompt = (text, caption, buttons, icon) =>
-            MessageBox.Show(this, text, caption, buttons, icon);
+        Prompt = prompt ?? ((text, caption, buttons, icon) =>
+            MessageBox.Show(this, text, caption, buttons, icon));
 
         PostalCodeCatalog? catalog = null;
         try
@@ -182,8 +186,6 @@ public partial class ClientForm : System.Windows.Forms.Form
         _catalog = catalog;
         _clientService = catalog is null ? null : new ClientService(catalog);
         _canSave = _clientService is not null;
-
-        _dataStore = new SqlDataStore();
 
         if (_catalog is not null)
         {
@@ -324,21 +326,30 @@ public partial class ClientForm : System.Windows.Forms.Form
         List<Client> clients;
         try
         {
+            _dataStore ??= new SqlDataStore();
             clients = _dataStore.LoadClients();
         }
         catch (Exception ex)
         {
-            Prompt(
-                "No se pudo leer la base de datos de clientes (Data/crm1.db).\n\n" +
-                "Los botones de gestión se han desactivado para no sobrescribir los datos.\n\n" +
-                ex.Message,
-                "CRM1 — Error de datos",
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
-            _canSave = false;
+            ReportDataError(ex);
             return;
         }
 
         DisplayClients(clients, null);
+    }
+
+    private void ReportDataError(Exception ex)
+    {
+        _canSave = false;
+        UpdateButtonStates();
+        if (_activeRow is null)
+        {
+            clientsDataGridView.ClearSelection();
+            _currentClientId = null;
+        }
+        Prompt("No se pudo leer la base de datos de clientes (Data/crm1.db).\n\n" +
+            "Los botones de gestión se han desactivado para no sobrescribir los datos.\n\n" + ex.Message,
+            "CRM1 — Error de datos", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     private void DisplayClients(List<Client> clients, Guid? selectedId)
@@ -563,6 +574,21 @@ public partial class ClientForm : System.Windows.Forms.Form
                 "Selecciona un cliente de la tabla.",
                 "CRM1 — Eliminar",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        try
+        {
+            _dataStore!.CheckClientDeletion((Guid)row.Tag!);
+        }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
+        }
+        catch (InvalidOperationException ex)
+        {
+            Prompt(ex.Message, "CRM1 — Eliminar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
@@ -854,7 +880,12 @@ public partial class ClientForm : System.Windows.Forms.Form
 
         try
         {
-            clients = _dataStore.SaveClientChanges(_savedClients, clients);
+            clients = _dataStore!.SaveClientChanges(_savedClients, clients);
+        }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
         }
         catch (Exception ex)
         {

@@ -256,12 +256,16 @@ public partial class QuoteForm : System.Windows.Forms.Form
     /// </summary>
     private void LoadQuotes()
     {
+        if (_dataStore is null)
+        {
+            return;
+        }
         List<Quote> quotes;
         List<Client> clients;
         List<Contact> contacts;
         try
         {
-            quotes = _dataStore!.LoadQuotes();
+            quotes = _dataStore.LoadQuotes();
             clients = _dataStore.LoadClients();
             contacts = _dataStore.LoadContacts();
         }
@@ -914,6 +918,10 @@ public partial class QuoteForm : System.Windows.Forms.Form
                 _dirty = true;
             }
         }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+        }
         catch (Exception ex)
         {
             Prompt(
@@ -1255,6 +1263,11 @@ public partial class QuoteForm : System.Windows.Forms.Form
             (orders, conversions) = QuoteService.PrepareOrders(quotes, requests, confirmed);
             (quotes, clients, contacts) = _dataStore!.SaveQuoteChanges(_savedQuotes, quotes, orders, conversions);
         }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
+        }
         catch (Exception ex)
         {
             // Un fallo de escritura nunca se presenta como éxito (constitución, punto 5).
@@ -1559,7 +1572,7 @@ public partial class QuoteForm : System.Windows.Forms.Form
     {
         Prompt(
             "No se pudo leer la base de datos de presupuestos (Data/crm1.db).\n\n" +
-            "La tabla se muestra vacía y los botones quedan desactivados.\n\n" +
+            "Los botones de gestión quedan desactivados.\n\n" +
             ex.Message,
             "CRM1 — Error de datos",
             MessageBoxButtons.OK, MessageBoxIcon.Error);

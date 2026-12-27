@@ -12,14 +12,20 @@ static class Program
     {
         ApplicationConfiguration.Initialize();
 
-        // Copia de seguridad diaria de la base (specs/008), antes de abrirla:
-        // un fallo se comunica pero no impide trabajar (constitución, punto 5).
+        // Validación en solo lectura antes de abrir los módulos y ejecutar
+        // las caducidades automáticas. Un fallo del destino solo se avisa.
+        bool databaseAvailable = true;
         try
         {
             BackupService.RunDailyBackup(
                 Path.Combine(AppContext.BaseDirectory, "Data", "crm1.db"),
                 Path.Combine(AppContext.BaseDirectory, "Data", "backup"),
                 DateTime.Today);
+        }
+        catch (InvalidDataException ex)
+        {
+            databaseAvailable = false;
+            MessageBox.Show(ex.Message, "CRM1 — Error de datos", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         catch (Exception ex)
         {
@@ -30,6 +36,6 @@ static class Program
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
-        Application.Run(new Forms.MainForm());
+        Application.Run(new Forms.MainForm(databaseAvailable));
     }
 }

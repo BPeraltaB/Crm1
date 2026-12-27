@@ -50,6 +50,7 @@
 - **Orden por defecto: fecha descendente** (lo más reciente arriba, para ver qué hay que perseguir); ordenable por cabeceras; tras Guardar se reordena igual (la vista queda siempre cronológica inversa).
 - La fila nueva de `QuoteForm` nace con Estado «Pendiente»; una fila que solo tiene ese valor por defecto se considera vacía. La fila nueva de `OrderForm` nace con Tipo «Pedido» (mismo criterio de fila vacía).
 - Carga en solo lectura al abrir; recarga por sello temporal al volver a mostrarse (si no hay edición ni cambios); base ilegible → error visible, botones inactivos (constitución, punto 5).
+- **Protección de vínculos**: los presupuestos impiden eliminar a su titular y al pedido que referencian por `OrderId`. Los pedidos y abonos impiden eliminar a su cliente. Se comprueba antes de confirmar la eliminación y de nuevo al guardar (specs/006 §3), sin depender de los filtros de la vista. La conversión de un futuro reasigna los presupuestos.
 
 ## 4. Comportamiento
 
@@ -107,6 +108,7 @@
 
 ## 10. Caducidad y avisos automáticos (implementado)
 
+- Si al arrancar se bloqueó el acceso a la base por un fallo de integridad, se omite todo este proceso al abrir y cerrar (specs/008).
 - **Validez de 30 días** desde la fecha del presupuesto (decisión del usuario, 18/11/2026); aplican los **Pendientes** y también los **Aceptados de un futuro cliente sin pedido** («pendiente de convertir»: mientras el futuro no se convierta, el presupuesto corre la misma validez; Aceptados con pedido, Descartados y fechas futuras nunca avisan ni caducan).
 - **Avisos derivados**, calculados al vuelo desde la fecha del presupuesto (`QuoteService.GetExpiring`) — no se crean filas en el módulo Recordatorios y no hay nada que limpiar si la fecha cambia. Días de aviso y mensaje:
 

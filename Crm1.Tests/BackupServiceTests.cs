@@ -1,4 +1,5 @@
 using Crm1.WindowsForms.Services;
+using Microsoft.Data.Sqlite;
 using Xunit;
 
 namespace Crm1.Tests;
@@ -28,9 +29,10 @@ public sealed class BackupServiceTests : IDisposable
 
     private string BackupDirectory => Path.Combine(_directory, "backup");
 
-    private void WriteDatabase()
+    private void WriteDatabase(string name = "Ana")
     {
-        File.WriteAllText(DatabasePath, "base de prueba");
+        var legacy = new JsonDataStore(Path.Combine(_directory, "clients.json"), Path.Combine(_directory, "contacts.json"));
+        new SqlDataStore(DatabasePath, legacy).SaveClients([Fixtures.Client(name, "12345678Z")]);
     }
 
     [Fact]
@@ -42,7 +44,8 @@ public sealed class BackupServiceTests : IDisposable
 
         Assert.True(created);
         Assert.True(File.Exists(Path.Combine(BackupDirectory, "crm1-2026-11-16.db")));
-        Assert.Equal("base de prueba", File.ReadAllText(Path.Combine(BackupDirectory, "crm1-2026-11-16.db")));
+        var copy = new SqlDataStore(Path.Combine(BackupDirectory, "crm1-2026-11-16.db"));
+        Assert.Equal("Ana", Assert.Single(copy.LoadClients()).FirstName);
     }
 
     [Fact]
@@ -62,12 +65,98 @@ public sealed class BackupServiceTests : IDisposable
         DateTime today = new(2026, 11, 16);
 
         BackupService.RunDailyBackup(DatabasePath, BackupDirectory, today);
-        File.WriteAllText(DatabasePath, "base modificada");
+        WriteDatabase("Luis");
         BackupService.RunDailyBackup(DatabasePath, BackupDirectory, today);
 
         string[] backups = Directory.GetFiles(BackupDirectory, "crm1-*.db");
         Assert.Single(backups);
-        Assert.Equal("base modificada", File.ReadAllText(backups[0]));
+        Assert.Equal("Luis", Assert.Single(new SqlDataStore(backups[0]).LoadClients()).FirstName);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Damaged_database_never_replaces_or_rotates_valid_copies(bool truncated)
+    {
+        WriteDatabase();
+        DateTime today = new(2026, 11, 16);
+        for (int i = 0; i < BackupService.KeepCount; i++)
+        {
+            BackupService.RunDailyBackup(DatabasePath, BackupDirectory, today.AddDays(-i));
+        }
+        var saved = Directory.GetFiles(BackupDirectory).ToDictionary(path => path, File.ReadAllBytes);
+        byte[] damaged = truncated ? [] : "base dañada"u8.ToArray();
+        File.WriteAllBytes(DatabasePath, damaged);
+
+        foreach (DateTime date in new[] { today, today.AddDays(1) })
+        {
+            Assert.Throws<InvalidDataException>(() => BackupService.RunDailyBackup(DatabasePath, BackupDirectory, date));
+            Assert.Equal(damaged, File.ReadAllBytes(DatabasePath));
+            Assert.Equal(saved.Count, Directory.GetFiles(BackupDirectory).Length);
+            foreach ((string path, byte[] bytes) in saved)
+            {
+                Assert.Equal(bytes, File.ReadAllBytes(path));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("UPDATE Clients SET RegistrationDate = 'Fecha ilegible'")]
+    [InlineData("DELETE FROM SchemaInfo")]
+    [InlineData("ALTER TABLE Quotes RENAME COLUMN Id TO InvalidId")]
+    public void A_readable_sqlite_file_with_unreadable_crm_data_cannot_replace_the_copy(string damage)
+    {
+        WriteDatabase();
+        DateTime day = new(2026, 11, 16);
+        BackupService.RunDailyBackup(DatabasePath, BackupDirectory, day);
+        string path = Assert.Single(Directory.GetFiles(BackupDirectory));
+        byte[] before = File.ReadAllBytes(path);
+        using (var connection = SqlDataStore.CreateConnection(DatabasePath, SqliteOpenMode.ReadWrite))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = damage;
+            command.ExecuteNonQuery();
+        }
+        Assert.Throws<InvalidDataException>(() => BackupService.RunDailyBackup(DatabasePath, BackupDirectory, day));
+        Assert.Equal(before, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public void SQLite_with_a_valid_header_and_a_truncated_page_is_rejected()
+    {
+        WriteDatabase();
+        DateTime day = new(2026, 11, 16);
+        BackupService.RunDailyBackup(DatabasePath, BackupDirectory, day);
+        string path = Assert.Single(Directory.GetFiles(BackupDirectory));
+        byte[] before = File.ReadAllBytes(path);
+        using (var file = File.OpenWrite(DatabasePath))
+        {
+            file.SetLength(file.Length / 2);
+        }
+        byte[] damaged = File.ReadAllBytes(DatabasePath);
+        Assert.Throws<InvalidDataException>(() => BackupService.RunDailyBackup(DatabasePath, BackupDirectory, day));
+        Assert.Throws<InvalidOperationException>(() => new SqlDataStore(DatabasePath));
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.Equal(damaged, File.ReadAllBytes(DatabasePath));
+    }
+
+    [Fact]
+    public void Failure_to_replace_the_copy_leaves_it_intact_and_removes_the_temporary_file()
+    {
+        WriteDatabase();
+        DateTime day = new(2026, 11, 16);
+        BackupService.RunDailyBackup(DatabasePath, BackupDirectory, day);
+        string path = Assert.Single(Directory.GetFiles(BackupDirectory));
+        byte[] before = File.ReadAllBytes(path);
+        WriteDatabase("Luis");
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Throws<InvalidOperationException>(() => BackupService.RunDailyBackup(DatabasePath, BackupDirectory, day));
+        }
+        Assert.Single(Directory.GetFiles(BackupDirectory));
+        Assert.Equal(before, File.ReadAllBytes(path));
+        Assert.Equal("Luis", Assert.Single(new SqlDataStore(DatabasePath).LoadClients()).FirstName);
     }
 
     [Fact]

@@ -11,6 +11,7 @@ Crear formularios Windows Forms **en blanco**: sin lógica, sin controles y sin 
 - Los formularios se crean **de uno en uno**, únicamente cuando el usuario lo pida.
 - El formulario principal `MainForm` **queda siempre intacto**: no se modifica ni se le añade código. Únicas excepciones, ya implementadas: "Clientes" muestra `ClientForm`, "Futuros clientes" muestra `ContactForm`, "Búsqueda" muestra `SearchForm`, "Tareas" muestra `TaskForm` (specs/005), "Recordatorios" muestra `ReminderForm` (specs/007), "Oportunidades" muestra `OpportunityForm` (specs/011), "Presupuestos" muestra `QuoteForm` y "Pedidos" muestra `OrderForm` (specs/009), embebidos en su área central (`panelContent`), y `MainForm` también aloja embebido `HistoryForm` (specs/010) al pulsar el botón «Historial» de ClientForm/ContactForm — sin item de menú propio.
 - Ningún formulario nuevo se conecta al menú lateral de `MainForm`, salvo las excepciones anteriores.
+- **Protección al arrancar** (specs/006 y 008): si no se puede verificar la base, `MainForm` indica que no está disponible en la barra de estado, deja solo «Salir» activo y omite los avisos y la caducidad automática al abrir y cerrar. Se conserva el diseño existente.
 
 ## 3. Patrón de cada formulario
 

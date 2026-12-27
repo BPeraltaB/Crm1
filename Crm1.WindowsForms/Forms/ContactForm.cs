@@ -29,7 +29,7 @@ public partial class ContactForm : System.Windows.Forms.Form
     private const string DefaultStatusText = "Pendiente";
 
     // El guardado de futuros y conversiones comparte una transacción (specs/006).
-    private readonly SqlDataStore _dataStore;
+    private SqlDataStore? _dataStore;
     private readonly PostalCodeCatalog? _catalog;
     private ContactService? _contactService;
     private DateTime _lastDatabaseStamp;
@@ -157,14 +157,18 @@ public partial class ContactForm : System.Windows.Forms.Form
     /// clientes. Si algo falla, todos los botones de gestión quedan inactivos
     /// para no sobrescribir datos (constitución, punto 5).
     /// </summary>
-    public ContactForm()
+    public ContactForm() : this(null)
+    {
+    }
+
+    internal ContactForm(Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult>? prompt)
     {
         InitializeComponent();
 
         // En la aplicación los diálogos son MessageBox con este formulario
         // como dueño (costura de pruebas: ver el comentario de la propiedad).
-        Prompt = (text, caption, buttons, icon) =>
-            MessageBox.Show(this, text, caption, buttons, icon);
+        Prompt = prompt ?? ((text, caption, buttons, icon) =>
+            MessageBox.Show(this, text, caption, buttons, icon));
 
         PostalCodeCatalog? catalog = null;
         try
@@ -183,7 +187,6 @@ public partial class ContactForm : System.Windows.Forms.Form
         }
 
         _catalog = catalog;
-        _dataStore = new SqlDataStore();
 
         if (_catalog is not null)
         {
@@ -325,23 +328,31 @@ public partial class ContactForm : System.Windows.Forms.Form
         List<Client> clients;
         try
         {
+            _dataStore ??= new SqlDataStore();
             contacts = _dataStore.LoadContacts();
             clients = _dataStore.LoadClients();
         }
         catch (Exception ex)
         {
-            Prompt(
-                "No se pudo leer la base de datos de futuros clientes (Data/crm1.db).\n\n" +
-                "Los botones de gestión se han desactivado para no sobrescribir los datos.\n\n" +
-                ex.Message,
-                "CRM1 — Error de datos",
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
-            _canSave = false;
-            UpdateButtonStates();
+            ReportDataError(ex);
             return;
         }
 
         DisplayContacts(contacts, clients.Select(client => client.TaxId), _currentContactId);
+    }
+
+    private void ReportDataError(Exception ex)
+    {
+        _canSave = false;
+        UpdateButtonStates();
+        if (_activeRow is null)
+        {
+            contactsDataGridView.ClearSelection();
+            _currentContactId = null;
+        }
+        Prompt("No se pudo leer la base de datos de futuros clientes (Data/crm1.db).\n\n" +
+            "Los botones de gestión se han desactivado para no sobrescribir los datos.\n\n" + ex.Message,
+            "CRM1 — Error de datos", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
     private void DisplayContacts(List<Contact> contacts, IEnumerable<string> documents, Guid? selectedId)
@@ -358,7 +369,7 @@ public partial class ContactForm : System.Windows.Forms.Form
         _savedContacts = contacts;
         _dirty = false;
         _pendingConversions.Clear();
-        _lastDatabaseStamp = File.GetLastWriteTimeUtc(_dataStore.DatabasePath);
+        _lastDatabaseStamp = File.GetLastWriteTimeUtc(_dataStore!.DatabasePath);
         contactsDataGridView.ClearSelection();
         _currentContactId = selectedId;
 
@@ -372,7 +383,7 @@ public partial class ContactForm : System.Windows.Forms.Form
     {
         base.OnVisibleChanged(e);
         if (Visible && _canSave && !_dirty && _activeRow is null
-            && File.GetLastWriteTimeUtc(_dataStore.DatabasePath) != _lastDatabaseStamp)
+            && File.GetLastWriteTimeUtc(_dataStore!.DatabasePath) != _lastDatabaseStamp)
         {
             LoadContacts();
         }
@@ -569,6 +580,21 @@ public partial class ContactForm : System.Windows.Forms.Form
                 "Selecciona un futuro cliente de la tabla.",
                 "CRM1 — Eliminar",
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        try
+        {
+            _dataStore!.CheckContactDeletion((Guid)row.Tag!);
+        }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
+        }
+        catch (InvalidOperationException ex)
+        {
+            Prompt(ex.Message, "CRM1 — Eliminar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
@@ -968,8 +994,13 @@ public partial class ContactForm : System.Windows.Forms.Form
         HashSet<string> documents;
         try
         {
-            (relinkedCount, contacts, documents) = _dataStore.SaveContactChanges(
+            (relinkedCount, contacts, documents) = _dataStore!.SaveContactChanges(
                 _savedContacts, contacts, _pendingConversions);
+        }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
         }
         catch (Exception ex)
         {

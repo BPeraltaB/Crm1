@@ -34,7 +34,7 @@ Desde el menú "Búsqueda" de `MainForm`, encontrar registros por texto libre co
 
 ## 6. Protección de datos
 
-- Un fallo de lectura de la base se muestra como error (MessageBox) y deja los resultados vacíos; nunca como una búsqueda correcta sin filas (constitución, punto 5).
+- La conexión se inicia al buscar. Si falla la apertura o la lectura, se muestra un error, se limpian ambas tablas y se oculta el panel de resultados de actividad (constitución, punto 5).
 - La búsqueda **nunca escribe** en disco.
 
 ## 7. Fuera de alcance

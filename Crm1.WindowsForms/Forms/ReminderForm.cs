@@ -634,12 +634,16 @@ public partial class ReminderForm : System.Windows.Forms.Form
             {
                 reminders[i].Id = Guid.NewGuid();
             }
-            remindersDataGridView.Rows[rowIndexes[i]].Tag = reminders[i].Id;
         }
 
         try
         {
-            _dataStore!.SaveReminders(reminders);
+            _dataStore!.SaveReminderChanges(reminders);
+        }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
         }
         catch (Exception ex)
         {
@@ -651,6 +655,11 @@ public partial class ReminderForm : System.Windows.Forms.Form
             return;
         }
 
+        // Hasta confirmar, Cancelar debe reconocer las altas sin guardar.
+        for (int i = 0; i < reminders.Count; i++)
+        {
+            remindersDataGridView.Rows[rowIndexes[i]].Tag = reminders[i].Id;
+        }
         _savedReminders = reminders;
         _dirty = false;
         _lastDatabaseStamp = GetDatabaseStamp();
@@ -964,7 +973,7 @@ public partial class ReminderForm : System.Windows.Forms.Form
     {
         Prompt(
             "No se pudo leer la base de datos de recordatorios (Data/crm1.db).\n\n" +
-            "La tabla se muestra vacía y los botones quedan desactivados.\n\n" +
+            "Los botones de gestión quedan desactivados.\n\n" +
             ex.Message,
             "CRM1 — Error de datos",
             MessageBoxButtons.OK, MessageBoxIcon.Error);

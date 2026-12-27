@@ -18,7 +18,8 @@ public partial class SearchForm : System.Windows.Forms.Form
     // Lectura de la base de datos; la búsqueda nunca escribe en disco. En
     // concreto SqlDataStore porque también carga tareas y recordatorios
     // (specs/005 y specs/007), que viven fuera de IDataStore.
-    private readonly SqlDataStore _dataStore = new();
+    private SqlDataStore? _dataStore;
+    private readonly Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult> _prompt;
 
     /// <summary>
     /// Se lanza al elegir un resultado (doble clic o Enter) para pedir a
@@ -26,10 +27,16 @@ public partial class SearchForm : System.Windows.Forms.Form
     /// </summary>
     public event Action<SearchModule, Guid>? NavigateRequested;
 
-    public SearchForm()
+    public SearchForm() : this(null)
+    {
+    }
+
+    internal SearchForm(Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult>? prompt)
     {
         // Inicializa los componentes definidos en el diseñador.
         InitializeComponent();
+        _prompt = prompt ?? ((text, caption, buttons, icon) =>
+            MessageBox.Show(this, text, caption, buttons, icon));
     }
 
     /// <summary>
@@ -81,6 +88,7 @@ public partial class SearchForm : System.Windows.Forms.Form
         List<Opportunity> opportunities;
         try
         {
+            _dataStore ??= new SqlDataStore();
             clients = _dataStore.LoadClients();
             contacts = _dataStore.LoadContacts();
             tasks = _dataStore.LoadTasks();
@@ -91,7 +99,9 @@ public partial class SearchForm : System.Windows.Forms.Form
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this,
+            tasksLabel.Visible = false;
+            tasksDataGridView.Visible = false;
+            _prompt(
                 "No se pudo leer la base de datos (Data/crm1.db).\n\n" +
                 ex.Message,
                 "CRM1 — Error de datos",

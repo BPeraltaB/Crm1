@@ -169,6 +169,10 @@ public sealed partial class SqlDataStore
                     "Revisa el registro antes de volver a guardar.");
             }
 
+            if (current is null)
+            {
+                CheckDeletion(connection, transaction, table, key);
+            }
             // Las modificaciones se vuelven a insertar en esta misma transacción.
             ExecuteNonQuery(connection, transaction, $"DELETE FROM {table} WHERE Id = @id", ("@id", key.ToString()));
         }

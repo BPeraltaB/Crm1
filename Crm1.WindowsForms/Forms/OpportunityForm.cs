@@ -230,12 +230,16 @@ public partial class OpportunityForm : System.Windows.Forms.Form
     /// </summary>
     private void LoadOpportunities()
     {
+        if (_dataStore is null)
+        {
+            return;
+        }
         List<Opportunity> opportunities;
         List<Client> clients;
         List<Contact> contacts;
         try
         {
-            opportunities = _dataStore!.LoadOpportunities();
+            opportunities = _dataStore.LoadOpportunities();
             clients = _dataStore.LoadClients();
             contacts = _dataStore.LoadContacts();
         }
@@ -801,14 +805,18 @@ public partial class OpportunityForm : System.Windows.Forms.Form
             {
                 opportunities[i].Id = Guid.NewGuid();
             }
-            opportunitiesDataGridView.Rows[rowIndexes[i]].Tag = opportunities[i].Id;
         }
 
         try
         {
             // Con el filtro activo, las oportunidades ocultas se conservan.
             List<Opportunity> opportunitiesToSave = _hiddenOpportunities.Concat(opportunities).ToList();
-            _dataStore!.SaveOpportunities(opportunitiesToSave);
+            _dataStore!.SaveOpportunityChanges(opportunitiesToSave);
+        }
+        catch (Exception ex) when (SqlDataStore.IsDatabaseFailure(ex))
+        {
+            ReportDataError(ex);
+            return;
         }
         catch (Exception ex)
         {
@@ -820,6 +828,11 @@ public partial class OpportunityForm : System.Windows.Forms.Form
             return;
         }
 
+        // Hasta confirmar, Cancelar debe reconocer las altas sin guardar.
+        for (int i = 0; i < opportunities.Count; i++)
+        {
+            opportunitiesDataGridView.Rows[rowIndexes[i]].Tag = opportunities[i].Id;
+        }
         _savedOpportunities = opportunities;
         _dirty = false;
         _lastDatabaseStamp = GetDatabaseStamp();
@@ -1235,7 +1248,7 @@ public partial class OpportunityForm : System.Windows.Forms.Form
     {
         Prompt(
             "No se pudo leer la base de datos de oportunidades (Data/crm1.db).\n\n" +
-            "La tabla se muestra vacía y los botones quedan desactivados.\n\n" +
+            "Los botones de gestión quedan desactivados.\n\n" +
             ex.Message,
             "CRM1 — Error de datos",
             MessageBoxButtons.OK, MessageBoxIcon.Error);
