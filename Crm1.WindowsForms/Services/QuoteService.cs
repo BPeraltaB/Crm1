@@ -2,6 +2,10 @@ using Crm1.WindowsForms.Models;
 
 namespace Crm1.WindowsForms.Services;
 
+// La aceptación fija el titular y la fecha. El importe y la descripción
+// salen del presupuesto definitivo, por si se editaron antes de Guardar.
+internal sealed record PendingOrder(Guid RelatedId, DateTime AcceptedOn);
+
 /// <summary>
 /// Error de validación de un presupuesto sobre un campo concreto.
 /// </summary>
@@ -52,6 +56,52 @@ public sealed class QuoteService
     public QuoteService(IReadOnlyDictionary<Guid, TaskRelatedType> relatedRecords)
     {
         _relatedRecords = relatedRecords;
+    }
+
+    /// <summary>
+    /// Prepara los pedidos sobre la copia validada de la tabla. Si se retiró
+    /// una aceptación o se eliminó la fila, tampoco se genera su pedido.
+    /// </summary>
+    internal static (List<Order> Orders, List<ClientConversion> Conversions) PrepareOrders(
+        List<Quote> quotes, IReadOnlyDictionary<Guid, PendingOrder> requests,
+        IReadOnlyDictionary<Guid, ClientConversion> conversions)
+    {
+        var orders = new List<Order>();
+        var required = new Dictionary<Guid, ClientConversion>();
+        foreach (Quote quote in quotes)
+        {
+            if (quote.Status != QuoteStatus.Accepted || quote.OrderId is not null
+                || !requests.TryGetValue(quote.Id, out PendingOrder? request))
+            {
+                continue;
+            }
+
+            if (quote.RelatedId != request.RelatedId)
+            {
+                throw new InvalidOperationException("El titular del presupuesto ha cambiado desde su aceptación. Revisa el pedido.");
+            }
+            if (quote.RelatedType == TaskRelatedType.Prospect)
+            {
+                ClientConversion conversion = conversions[quote.RelatedId];
+                required[quote.RelatedId] = conversion;
+                quote.RelatedId = conversion.Client.Id;
+                quote.RelatedType = TaskRelatedType.Client;
+            }
+
+            var order = new Order
+            {
+                Id = Guid.NewGuid(),
+                Kind = OrderKind.Order,
+                OrderDate = request.AcceptedOn,
+                Amount = quote.Amount,
+                Reference = quote.Reference,
+                Description = quote.Description,
+                ClientId = quote.RelatedId
+            };
+            quote.OrderId = order.Id;
+            orders.Add(order);
+        }
+        return (orders, required.Values.ToList());
     }
 
     /// <summary>

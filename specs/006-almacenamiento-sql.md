@@ -21,8 +21,9 @@
 ## 3. Operaciones
 
 - `Services/SqlDataStore` implementa `IDataStore` (mismos métodos que hoy): conexiones cortas y consultas siempre parametrizadas. Las tareas añaden `LoadTasks`/`SaveTasks` propios de `SqlDataStore`, fuera de `IDataStore` (specs/005); los recordatorios, igual, con `LoadReminders`/`SaveReminders` (specs/007); los presupuestos y pedidos, con `LoadQuotes`/`SaveQuotes` y `LoadOrders`/`SaveOrders` (specs/009); las oportunidades, con `LoadOpportunities`/`SaveOpportunities` (specs/011). La conversión de un futuro cliente en cliente añade `RelinkRelatedRecords(prospectId, clientId)`: reasigna en una transacción las tablas `Tasks`, `Reminders`, `Quotes` y `Opportunities` cuyo vínculo apuntaba al futuro para que apunten al cliente nuevo (specs/003 §7 y specs/009 §4.3); devuelve cuántas filas se han reasignado y no toca los vínculos de otros registros.
-- Guardar reemplaza el contenido de la tabla correspondiente en **una transacción** (borrado e inserciones): atómico por naturaleza; un fallo no deja cambios a medias (constitución, punto 5).
-- Las tablas `Clients`, `Contacts`, `Tasks` y `Reminders` son independientes: guardar una no toca las demás.
+- Las operaciones `Save...` de sustitución completa siguen disponibles para listas completas. Al guardar desde **Clientes, Futuros clientes, Pedidos o Presupuestos** se comparan por Id la vista cargada y la editada: solo se escriben las altas, cambios y bajas de esa vista. Las filas ocultas por registro, las altas de otros módulos y las reasignaciones externas se conservan. Se comprueba dentro de la transacción que cada registro que se vaya a modificar o retirar siga como se cargó. Si ya cambió o desapareció, se avisa y se conserva la edición. El sello del archivo solo sirve para refrescar la vista.
+- **Una transacción por Guardar**: las conversiones, el alta de clientes, la retirada de futuros, la reasignación de las cuatro tablas relacionadas, los pedidos generados y los presupuestos aceptados se confirman juntos. Ante cualquier fallo se revierte el conjunto y se puede reintentar sin duplicar registros. No cambia el esquema ni se requiere migración.
+- Los guardados simples de una tabla son independientes. Las operaciones que afectan a varias tablas comprueban los vínculos dentro de la misma transacción, incluidos los titulares de los nuevos presupuestos y pedidos.
 - Un fallo de lectura o escritura se muestra como error visible, nunca como éxito (constitución, punto 5). Una base de datos ilegible deja los botones de gestión inactivos (mismo criterio que con los JSON).
 
 ## 4. Migración desde los JSON
@@ -36,6 +37,7 @@
 
 - `SqlDataStoreTests`: creación automática de tablas y primera ejecución vacía; guardar/recargar clientes y contactas con todos los campos (acentos, fechas ISO, estados, fecha vacía de contacto); independencia entre tablas; base de datos ilegible → error visible; migración con JSON previos → tablas pobladas una sola vez (idempotente); la marca impide reimportar si los JSON reaparecen tras el primer arranque; guardar/recargar tareas con todos los campos, incluidos los enums y el vínculo (specs/005); guardar/recargar recordatorios con fecha y hora (specs/007).
 - `JsonDataStoreTests` se conservan: `JsonDataStore` sigue usándose como lector de la migración.
+- `CriticalSaveTests`: guardados sucesivos y simultáneos entre módulos, vistas filtradas, conversiones de futuros y fallos de escritura forzados en SQLite seguidos de reintento.
 
 ## 6. Fuera de alcance
 

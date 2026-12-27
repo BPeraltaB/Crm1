@@ -23,7 +23,7 @@ public partial class ClientForm : System.Windows.Forms.Form
     // Color del texto de las filas deshabilitadas mientras hay edición abierta.
     private static readonly System.Drawing.Color DisabledRowTextColor = System.Drawing.Color.FromArgb(156, 163, 175);
 
-    private readonly IDataStore _dataStore;
+    private readonly SqlDataStore _dataStore;
     private readonly PostalCodeCatalog? _catalog;
     private readonly ClientService? _clientService;
 
@@ -53,15 +53,9 @@ public partial class ClientForm : System.Windows.Forms.Form
     // Verdadero cuando hay cambios sin guardar.
     private bool _dirty;
 
-    // Ruta y sello temporal del archivo de clientes: detecta cambios hechos
-    // desde fuera (p. ej. conversiones de futuros clientes) para recargar o
-    // fusionar al guardar sin perder esos registros (constitución, punto 5).
+    // El sello solo sirve para refrescar una vista sin cambios locales.
     private readonly string _databaseFilePath = Path.Combine(AppContext.BaseDirectory, "Data", "crm1.db");
     private DateTime _lastClientsFileStamp;
-
-    // Clientes guardados en disco que esta tabla no muestra (añadidos desde
-    // fuera mientras el formulario estaba abierto): se conservan al guardar.
-    private List<Client> _externalClients = new();
 
     /// <summary>
     /// Verdadero cuando la tabla tiene cambios sin guardar. Lo consulta MainForm
@@ -344,7 +338,13 @@ public partial class ClientForm : System.Windows.Forms.Form
             return;
         }
 
+        DisplayClients(clients, null);
+    }
+
+    private void DisplayClients(List<Client> clients, Guid? selectedId)
+    {
         _loading = true;
+        clientsDataGridView.Rows.Clear();
         foreach (Client client in clients)
         {
             AddClientRow(client);
@@ -353,12 +353,8 @@ public partial class ClientForm : System.Windows.Forms.Form
         _savedClients = clients;
         _dirty = false;
         _lastClientsFileStamp = GetClientsFileStamp();
-        _externalClients.Clear();
-
-        // Sin cliente actual hasta que el usuario marque una fila con un clic
-        // (skill «seleccionar-cliente»).
-        _currentClientId = null;
         clientsDataGridView.ClearSelection();
+        _currentClientId = selectedId;
 
         // Actualiza el contador del listado.
         ApplyFilter();
@@ -383,7 +379,6 @@ public partial class ClientForm : System.Windows.Forms.Form
         if (Visible && _canSave && !_dirty && _activeRow is null
             && GetClientsFileStamp() != _lastClientsFileStamp)
         {
-            clientsDataGridView.Rows.Clear();
             LoadClients();
         }
     }
@@ -796,10 +791,19 @@ public partial class ClientForm : System.Windows.Forms.Form
         var errors = new List<(int Row, ClientValidationError Error)>();
         var clients = new List<Client>();
         var rowIndexes = new List<int>();
+        var savedById = _savedClients.ToDictionary(client => client.Id);
 
         for (int i = 0; i < clientsDataGridView.Rows.Count; i++)
         {
             System.Windows.Forms.DataGridViewRow row = clientsDataGridView.Rows[i];
+
+            // Una fila de solo lectura conserva exactamente los datos cargados.
+            if (row != _activeRow && row.Tag is Guid id)
+            {
+                clients.Add(savedById[id]);
+                rowIndexes.Add(i);
+                continue;
+            }
 
             // Las filas totalmente vacías se ignoran (p. ej. un Nuevo por accidente).
             if (IsEmptyRow(row))
@@ -834,46 +838,23 @@ public partial class ClientForm : System.Windows.Forms.Form
             return;
         }
 
-        // Asigna identificadores a las filas que aún no tienen cliente guardado.
+        // El identificador de un alta solo pasa a la tabla si se confirma el guardado.
+        Guid? selectedId = _currentClientId;
         for (int i = 0; i < clients.Count; i++)
         {
             if (clients[i].Id == Guid.Empty)
             {
                 clients[i].Id = Guid.NewGuid();
             }
-            clientsDataGridView.Rows[rowIndexes[i]].Tag = clients[i].Id;
-        }
-
-        // Si el archivo cambió en disco desde la última carga (p. ej. una
-        // conversión desde Futuros clientes), esos registros se conservan y la
-        // tabla se aplica sobre ellos: nunca se pierden al guardar.
-        List<Client> clientsToSave = clients;
-        if (GetClientsFileStamp() != _lastClientsFileStamp)
-        {
-            try
+            if (clientsDataGridView.Rows[rowIndexes[i]] == _activeRow)
             {
-                List<Client> onDisk = _dataStore.LoadClients();
-                var knownIds = _savedClients.Select(c => c.Id).ToHashSet();
-                var tableIds = clients.Select(c => c.Id).ToHashSet();
-                _externalClients = onDisk
-                    .Where(c => !knownIds.Contains(c.Id) && !tableIds.Contains(c.Id))
-                    .ToList();
-                clientsToSave = _externalClients.Concat(clients).ToList();
-            }
-            catch (Exception ex)
-            {
-                // Sin poder leer el archivo no se puede fusionar: no se guarda.
-                Prompt(
-                    "No se pudo comprobar el archivo de clientes antes de guardar.\n\n" + ex.Message,
-                    "CRM1 — Error al guardar",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
+                selectedId = clients[i].Id;
             }
         }
 
         try
         {
-            _dataStore.SaveClients(clientsToSave);
+            clients = _dataStore.SaveClientChanges(_savedClients, clients);
         }
         catch (Exception ex)
         {
@@ -885,44 +866,14 @@ public partial class ClientForm : System.Windows.Forms.Form
             return;
         }
 
-        _savedClients = clients;
-        _dirty = false;
-        _lastClientsFileStamp = GetClientsFileStamp();
-
-        // El cliente actual pasa a ser el de la fila editada, ya con su
-        // identificador asignado (skill «seleccionar-cliente», regla 4).
-        if (_activeRow is not null && _activeRow.Tag is Guid savedId)
-        {
-            _currentClientId = savedId;
-        }
-
-        // Todo vuelve a solo lectura y las filas vacías se retiran de la vista.
-        RemoveEmptyRows();
+        // La vista y la instantánea incluyen también las altas de otros módulos.
         EndEditingSession();
-        EnsureCurrentClientExists();
-
-        // Sin sesión de edición (p. ej. solo se eliminó una fila),
-        // EndEditingSession vuelve pronto: el contador se refresca aquí.
-        ApplyFilter();
+        DisplayClients(clients, selectedId);
 
         Prompt(
             $"Se han guardado {clients.Count} cliente(s) correctamente.",
             "CRM1 — Guardar",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
-    }
-
-    /// <summary>
-    /// Retira de la vista las filas totalmente vacías (nunca se guardan).
-    /// </summary>
-    private void RemoveEmptyRows()
-    {
-        for (int i = clientsDataGridView.Rows.Count - 1; i >= 0; i--)
-        {
-            if (IsEmptyRow(clientsDataGridView.Rows[i]))
-            {
-                clientsDataGridView.Rows.RemoveAt(i);
-            }
-        }
     }
 
     /// <summary>
@@ -955,33 +906,13 @@ public partial class ClientForm : System.Windows.Forms.Form
 
         foreach (Client client in current)
         {
-            if (!savedById.TryGetValue(client.Id, out Client? saved) || !ClientsEqual(client, saved))
+            if (!savedById.TryGetValue(client.Id, out Client? saved) || !RecordComparison.Equal(client, saved))
             {
                 return true;
             }
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// Compara dos clientes campo a campo.
-    /// </summary>
-    private static bool ClientsEqual(Client a, Client b)
-    {
-        return string.Equals(a.FirstName, b.FirstName, StringComparison.Ordinal)
-            && string.Equals(a.LastName1, b.LastName1, StringComparison.Ordinal)
-            && string.Equals(a.LastName2, b.LastName2, StringComparison.Ordinal)
-            && string.Equals(a.TaxId, b.TaxId, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(a.Address, b.Address, StringComparison.Ordinal)
-            && string.Equals(a.PostalCode, b.PostalCode, StringComparison.Ordinal)
-            && string.Equals(a.City, b.City, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(a.Province, b.Province, StringComparison.Ordinal)
-            && string.Equals(a.Phone, b.Phone, StringComparison.Ordinal)
-            && string.Equals(a.Email, b.Email, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(a.Notes, b.Notes, StringComparison.Ordinal)
-            && a.RegistrationDate == b.RegistrationDate
-            && a.Status == b.Status;
     }
 
     /// <summary>

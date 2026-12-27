@@ -28,12 +28,11 @@ public partial class ContactForm : System.Windows.Forms.Form
     // Texto del estado por defecto con el que nace cada fila nueva.
     private const string DefaultStatusText = "Pendiente";
 
-    // Almacen SQL de clientes y futuros (specs/006); en concreto, no como
-    // IDataStore porque la conversión necesita RelinkRelatedRecords, propia
-    // de la base (como LoadTasks/SaveTasks en TaskForm).
+    // El guardado de futuros y conversiones comparte una transacción (specs/006).
     private readonly SqlDataStore _dataStore;
     private readonly PostalCodeCatalog? _catalog;
-    private readonly ContactService? _contactService;
+    private ContactService? _contactService;
+    private DateTime _lastDatabaseStamp;
 
     // Falso si el catálogo de CP o la base de datos no se pudieron cargar:
     // todos los botones de gestión quedan inactivos (constitución, punto 5).
@@ -61,13 +60,8 @@ public partial class ContactForm : System.Windows.Forms.Form
     // Verdadero cuando hay cambios sin guardar.
     private bool _dirty;
 
-    // Conversiones a cliente pendientes de guardar (specs/003, sección 7):
-    // clientes listos para dar de alta en clients.json al pulsar Guardar.
-    private readonly List<Client> _pendingConversions = new();
-
-    // Futuros clientes convertidos en memoria: permiten deshacer con Cancelar
-    // devolviéndolos a la tabla mientras no se guarde.
-    private readonly List<Contact> _convertedContacts = new();
+    // Cada alta conserva su futuro de origen para comprobarlo y poder deshacerla.
+    private readonly List<ClientConversion> _pendingConversions = new();
 
     /// <summary>
     /// Verdadero cuando la tabla tiene cambios sin guardar. Lo consulta MainForm
@@ -190,31 +184,6 @@ public partial class ContactForm : System.Windows.Forms.Form
 
         _catalog = catalog;
         _dataStore = new SqlDataStore();
-
-        // Documentos de los clientes guardados: un documento de cliente no puede
-        // registrarse como futuro cliente. Si el archivo no se puede leer, no se
-        // puede aplicar la regla y los botones quedan inactivos.
-        List<string> clientDocuments = new();
-        if (_catalog is not null)
-        {
-            try
-            {
-                clientDocuments = _dataStore.LoadClients().Select(client => client.TaxId).ToList();
-            }
-            catch (Exception ex)
-            {
-                Prompt(
-                    "No se pudo leer la base de datos de clientes (Data/crm1.db), necesaria para\n" +
-                    "comprobar que un documento de un cliente no se usa como futuro cliente.\n\n" +
-                    "Los botones de gestión se han desactivado para no omitir la comprobación.\n\n" +
-                    ex.Message,
-                    "CRM1 — Error de datos",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-        }
-
-        _contactService = _catalog is null ? null : new ContactService(_catalog, clientDocuments);
-        _canSave = _contactService is not null;
 
         if (_catalog is not null)
         {
@@ -353,9 +322,11 @@ public partial class ContactForm : System.Windows.Forms.Form
     private void LoadContacts()
     {
         List<Contact> contacts;
+        List<Client> clients;
         try
         {
             contacts = _dataStore.LoadContacts();
+            clients = _dataStore.LoadClients();
         }
         catch (Exception ex)
         {
@@ -366,10 +337,19 @@ public partial class ContactForm : System.Windows.Forms.Form
                 "CRM1 — Error de datos",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             _canSave = false;
+            UpdateButtonStates();
             return;
         }
 
+        DisplayContacts(contacts, clients.Select(client => client.TaxId), _currentContactId);
+    }
+
+    private void DisplayContacts(List<Contact> contacts, IEnumerable<string> documents, Guid? selectedId)
+    {
+        _contactService = _catalog is null ? null : new ContactService(_catalog, documents);
+        _canSave = _contactService is not null;
         _loading = true;
+        contactsDataGridView.Rows.Clear();
         foreach (Contact contact in contacts)
         {
             AddContactRow(contact);
@@ -378,15 +358,24 @@ public partial class ContactForm : System.Windows.Forms.Form
         _savedContacts = contacts;
         _dirty = false;
         _pendingConversions.Clear();
-        _convertedContacts.Clear();
-
-        // Sin futuro cliente actual hasta que el usuario marque una fila con un
-        // clic (skill «seleccionar-cliente»).
-        _currentContactId = null;
+        _lastDatabaseStamp = File.GetLastWriteTimeUtc(_dataStore.DatabasePath);
         contactsDataGridView.ClearSelection();
+        _currentContactId = selectedId;
 
         // Actualiza el contador del listado.
         ApplyFilter();
+    }
+
+    // Una conversión desde Presupuestos cambia tanto la lista como los documentos
+    // de clientes usados al validar. Nunca se recarga sobre una edición abierta.
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible && _canSave && !_dirty && _activeRow is null
+            && File.GetLastWriteTimeUtc(_dataStore.DatabasePath) != _lastDatabaseStamp)
+        {
+            LoadContacts();
+        }
     }
 
     /// <summary>
@@ -792,8 +781,8 @@ public partial class ContactForm : System.Windows.Forms.Form
 
         // Conversión en memoria: la fila se retira de la tabla y el alta se
         // escribe en la base de datos al pulsar Guardar, nunca antes.
-        _pendingConversions.Add(result.Client!);
-        _convertedContacts.Add(contact);
+        Contact original = _savedContacts.Single(saved => saved.Id == contact.Id);
+        _pendingConversions.Add(new ClientConversion(original, result.Client!));
         contactsDataGridView.Rows.Remove(row);
         EnsureCurrentContactExists();
         _dirty = true;
@@ -850,13 +839,12 @@ public partial class ContactForm : System.Windows.Forms.Form
                 return;
             }
 
-            foreach (Contact contact in _convertedContacts)
+            foreach (ClientConversion conversion in _pendingConversions)
             {
-                AddContactRow(contact);
+                AddContactRow(conversion.Prospect);
             }
 
             _pendingConversions.Clear();
-            _convertedContacts.Clear();
             _dirty = GridDiffersFromSaved();
             EnsureCurrentContactExists();
             ApplyFilter();
@@ -913,10 +901,20 @@ public partial class ContactForm : System.Windows.Forms.Form
         var errors = new List<(int Row, ContactValidationError Error)>();
         var contacts = new List<Contact>();
         var rowIndexes = new List<int>();
+        var savedById = _savedContacts.ToDictionary(contact => contact.Id);
 
         for (int i = 0; i < contactsDataGridView.Rows.Count; i++)
         {
             System.Windows.Forms.DataGridViewRow row = contactsDataGridView.Rows[i];
+
+            // Normalizar una fila de solo lectura podría simular una edición
+            // local del mismo futuro que acaba de convertir otro módulo.
+            if (row != _activeRow && row.Tag is Guid id)
+            {
+                contacts.Add(savedById[id]);
+                rowIndexes.Add(i);
+                continue;
+            }
 
             // Las filas totalmente vacías se ignoran (p. ej. un Nuevo por accidente);
             // el estado Pendiente de la fila nueva no cuenta como dato.
@@ -952,98 +950,39 @@ public partial class ContactForm : System.Windows.Forms.Form
             return;
         }
 
-        // Asigna identificadores a las filas que aún no tienen futuro cliente guardado.
+        Guid? selectedId = _currentContactId;
         for (int i = 0; i < contacts.Count; i++)
         {
             if (contacts[i].Id == Guid.Empty)
             {
                 contacts[i].Id = Guid.NewGuid();
             }
-            contactsDataGridView.Rows[rowIndexes[i]].Tag = contacts[i].Id;
-        }
-
-        // Conversiones a cliente (specs/003, sección 7): primero se da de alta
-        // al cliente en la base, luego sus tareas y recordatorios pasan a
-        // apuntar al cliente nuevo (specs/005 y specs/007) y solo si todo
-        // funciona se guarda la tabla sin los convertidos. Un fallo se muestra
-        // tal cual ocurrió, nunca como éxito (constitución, punto 5).
-        int relinkedCount = 0;
-        if (_pendingConversions.Count > 0)
-        {
-            try
+            if (contactsDataGridView.Rows[rowIndexes[i]] == _activeRow)
             {
-                List<Client> clientsOnDisk = _dataStore.LoadClients();
-                clientsOnDisk.AddRange(_pendingConversions);
-                _dataStore.SaveClients(clientsOnDisk);
-            }
-            catch (Exception ex)
-            {
-                Prompt(
-                    "No se han podido dar de alta los clientes convertidos; no se ha guardado nada.\n\n" +
-                    ex.Message,
-                    "CRM1 — Error al guardar",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            // Las listas van en paralelo: mismo índice = misma conversión.
-            try
-            {
-                for (int i = 0; i < _pendingConversions.Count && i < _convertedContacts.Count; i++)
-                {
-                    relinkedCount += _dataStore.RelinkRelatedRecords(
-                        _convertedContacts[i].Id, _pendingConversions[i].Id);
-                }
-            }
-            catch (Exception ex)
-            {
-                Prompt(
-                    "Los clientes convertidos se han dado de alta, pero sus tareas, recordatorios, " +
-                    "presupuestos y oportunidades no se han podido reasignar al cliente nuevo; " +
-                    "no se ha guardado nada más.\n\n" +
-                    ex.Message,
-                    "CRM1 — Error al guardar",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
+                selectedId = contacts[i].Id;
             }
         }
 
+        int convertedCount = _pendingConversions.Count;
+        int relinkedCount;
+        HashSet<string> documents;
         try
         {
-            _dataStore.SaveContacts(contacts);
+            (relinkedCount, contacts, documents) = _dataStore.SaveContactChanges(
+                _savedContacts, contacts, _pendingConversions);
         }
         catch (Exception ex)
         {
             // Un fallo de escritura nunca se presenta como éxito (constitución, punto 5).
             Prompt(
-                "No se han podido guardar los futuros clientes.\n\n" + ex.Message,
+                "No se ha guardado ningún cambio de futuros clientes ni conversiones.\n\n" + ex.Message,
                 "CRM1 — Error al guardar",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
-        _savedContacts = contacts;
-        _dirty = false;
-
-        int convertedCount = _pendingConversions.Count;
-        _pendingConversions.Clear();
-        _convertedContacts.Clear();
-
-        // El futuro cliente actual pasa a ser el de la fila editada, ya con su
-        // identificador asignado (skill «seleccionar-cliente», regla 4).
-        if (_activeRow is not null && _activeRow.Tag is Guid savedId)
-        {
-            _currentContactId = savedId;
-        }
-
-        // Todo vuelve a solo lectura y las filas vacías se retiran de la vista.
-        RemoveEmptyRows();
         EndEditingSession();
-        EnsureCurrentContactExists();
-
-        // Sin sesión de edición (p. ej. solo se eliminó una fila),
-        // EndEditingSession vuelve pronto: el contador se refresca aquí.
-        ApplyFilter();
+        DisplayContacts(contacts, documents, selectedId);
 
         Prompt(
             convertedCount > 0
@@ -1052,20 +991,6 @@ public partial class ContactForm : System.Windows.Forms.Form
                 : $"Se han guardado {contacts.Count} futuro(s) cliente(s) correctamente.",
             "CRM1 — Guardar",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
-    }
-
-    /// <summary>
-    /// Retira de la vista las filas totalmente vacías (nunca se guardan).
-    /// </summary>
-    private void RemoveEmptyRows()
-    {
-        for (int i = contactsDataGridView.Rows.Count - 1; i >= 0; i--)
-        {
-            if (IsEmptyRow(contactsDataGridView.Rows[i]))
-            {
-                contactsDataGridView.Rows.RemoveAt(i);
-            }
-        }
     }
 
     /// <summary>
@@ -1098,33 +1023,13 @@ public partial class ContactForm : System.Windows.Forms.Form
 
         foreach (Contact contact in current)
         {
-            if (!savedById.TryGetValue(contact.Id, out Contact? saved) || !ContactsEqual(contact, saved))
+            if (!savedById.TryGetValue(contact.Id, out Contact? saved) || !RecordComparison.Equal(contact, saved))
             {
                 return true;
             }
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// Compara dos futuros clientes campo a campo.
-    /// </summary>
-    private static bool ContactsEqual(Contact a, Contact b)
-    {
-        return string.Equals(a.FirstName, b.FirstName, StringComparison.Ordinal)
-            && string.Equals(a.LastName1, b.LastName1, StringComparison.Ordinal)
-            && string.Equals(a.LastName2, b.LastName2, StringComparison.Ordinal)
-            && string.Equals(a.TaxId, b.TaxId, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(a.Address, b.Address, StringComparison.Ordinal)
-            && string.Equals(a.PostalCode, b.PostalCode, StringComparison.Ordinal)
-            && string.Equals(a.City, b.City, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(a.Province, b.Province, StringComparison.Ordinal)
-            && string.Equals(a.Phone, b.Phone, StringComparison.Ordinal)
-            && string.Equals(a.Email, b.Email, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(a.Notes, b.Notes, StringComparison.Ordinal)
-            && a.RegistrationDate == b.RegistrationDate
-            && a.Status == b.Status;
     }
 
     /// <summary>

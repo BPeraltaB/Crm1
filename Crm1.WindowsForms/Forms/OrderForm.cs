@@ -80,10 +80,6 @@ public partial class OrderForm : System.Windows.Forms.Form
     private Guid? _filterClientId;
     private string _filterText = string.Empty;
 
-    // Movimientos ocultos por el filtro: se conservan en memoria y se guardan
-    // junto con los visibles, así el filtro nunca hace perder datos.
-    private List<Order> _hiddenOrders = new();
-
     /// <summary>
     /// Identificador del movimiento actual (fila marcada con un clic), o null
     /// si no hay selección. Skill «seleccionar-cliente».
@@ -242,21 +238,25 @@ public partial class OrderForm : System.Windows.Forms.Form
             return;
         }
 
+        DisplayOrders(orders, clients, null);
+    }
+
+    private void DisplayOrders(List<Order> orders, List<Client> clients, Guid? selectedId)
+    {
         _loading = true;
         ordersDataGridView.Rows.Clear();
         PopulateClientColumn(clients);
 
-        // Con el filtro activo solo se muestran los movimientos del cliente;
-        // los demás quedan ocultos y se conservan para Guardar.
+        // Guardar solo actúa sobre esta vista. No se reescriben los demás pedidos.
         List<Order> visible = orders;
         if (_filterClientId is Guid filterClientId)
         {
             visible = orders.Where(order => order.ClientId == filterClientId).ToList();
-            _hiddenOrders = orders.Where(order => order.ClientId != filterClientId).ToList();
-        }
-        else
-        {
-            _hiddenOrders.Clear();
+            if (_clientTextById.TryGetValue(filterClientId, out string? text))
+            {
+                _filterText = text;
+                filterLabel.Text = $"Pedidos de: {text}";
+            }
         }
 
         foreach (Order order in visible.OrderByDescending(order => order.OrderDate))
@@ -276,6 +276,11 @@ public partial class OrderForm : System.Windows.Forms.Form
         ordersDataGridView.ClearSelection();
         PopulateYearFilter(visible);
         ApplyFilters();
+        if (FindRowById(selectedId) is { Visible: true } selected)
+        {
+            ordersDataGridView.CurrentCell = selected.Cells["kindColumn"];
+            selected.Selected = true;
+        }
         UpdateButtonStates();
     }
 
@@ -773,14 +778,20 @@ public partial class OrderForm : System.Windows.Forms.Form
         var changedOrders = new List<Order>();
         var changedRowIndexes = new List<int>();
 
-        // Copia guardada por Id: una fila idéntica a lo guardado es historial
-        // que se reescribe tal cual — su fecha anterior a hoy sigue siendo
-        // válida como historial (specs/009 §5); solo se validan los cambios.
+        // Solo se validan los cambios; se respeta el historial (specs/009 §5).
         var savedById = _savedOrders.ToDictionary(saved => saved.Id);
 
         for (int i = 0; i < ordersDataGridView.Rows.Count; i++)
         {
             System.Windows.Forms.DataGridViewRow row = ordersDataGridView.Rows[i];
+
+            // El importe mostrado puede estar redondeado a dos decimales.
+            if (row != _activeRow && row.Tag is Guid id)
+            {
+                orders.Add(savedById[id]);
+                rowIndexes.Add(i);
+                continue;
+            }
 
             // Las filas totalmente vacías se ignoran (p. ej. un Nuevo por
             // accidente); el Tipo «Pedido» por defecto no cuenta como dato.
@@ -801,7 +812,7 @@ public partial class OrderForm : System.Windows.Forms.Form
 
             orders.Add(order);
             rowIndexes.Add(i);
-            if (!(order.Id != Guid.Empty && savedById.TryGetValue(order.Id, out Order? saved) && OrdersEqual(order, saved)))
+            if (!(order.Id != Guid.Empty && savedById.TryGetValue(order.Id, out Order? saved) && RecordComparison.Equal(order, saved)))
             {
                 changedOrders.Add(order);
                 changedRowIndexes.Add(i);
@@ -828,22 +839,23 @@ public partial class OrderForm : System.Windows.Forms.Form
             return;
         }
 
-        // Asigna identificadores a las filas que aún no tienen movimiento guardado.
+        Guid? selectedId = _currentOrderId;
         for (int i = 0; i < orders.Count; i++)
         {
             if (orders[i].Id == Guid.Empty)
             {
                 orders[i].Id = Guid.NewGuid();
             }
-            ordersDataGridView.Rows[rowIndexes[i]].Tag = orders[i].Id;
+            if (ordersDataGridView.Rows[rowIndexes[i]] == _activeRow)
+            {
+                selectedId = orders[i].Id;
+            }
         }
 
+        List<Client> clients;
         try
         {
-            // Con el filtro activo, los movimientos ocultos se conservan:
-            // guardar escribe los visibles más los de los demás clientes.
-            List<Order> ordersToSave = _hiddenOrders.Concat(orders).ToList();
-            _dataStore!.SaveOrders(ordersToSave);
+            (orders, clients) = _dataStore!.SaveOrderChanges(_savedOrders, orders);
         }
         catch (Exception ex)
         {
@@ -855,97 +867,13 @@ public partial class OrderForm : System.Windows.Forms.Form
             return;
         }
 
-        _savedOrders = orders;
-        _dirty = false;
-        _lastDatabaseStamp = GetDatabaseStamp();
-
-        // El movimiento actual pasa a ser el de la fila editada, ya con su
-        // identificador asignado (skill «seleccionar-cliente», regla 6).
-        if (_activeRow is not null && _activeRow.Tag is Guid savedId)
-        {
-            _currentOrderId = savedId;
-        }
-
-        // Todo vuelve a solo lectura y las filas vacías se retiran de la vista.
-        RemoveEmptyRows();
         EndEditingSession();
-        EnsureCurrentOrderExists();
-
-        // La vista queda ordenada por fecha descendente (specs/009 §3).
-        SortByDateDescending();
-
-        ApplyFilters();
+        DisplayOrders(orders, clients, selectedId);
 
         Prompt(
-            $"Se han guardado {orders.Count} pedido(s)/abono(s) correctamente.",
+            $"Se han guardado {_savedOrders.Count} pedido(s)/abono(s) correctamente.",
             "CRM1 — Guardar",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
-    }
-
-    /// <summary>
-    /// Reordena la tabla por fecha descendente manteniendo la marca del
-    /// movimiento actual sobre su fila (la vista queda siempre cronológica
-    /// inversa, specs/009 §3).
-    /// </summary>
-    private void SortByDateDescending()
-    {
-        var byId = new Dictionary<Guid, System.Windows.Forms.DataGridViewRow>();
-        foreach (System.Windows.Forms.DataGridViewRow row in ordersDataGridView.Rows)
-        {
-            if (row.Tag is Guid id)
-            {
-                byId[id] = row;
-            }
-        }
-
-        Guid? currentId = _currentOrderId;
-
-        // La ordenación se materializa ANTES de Clear: una fila separada del
-        // control pierde la resolución de sus columnas por nombre.
-        List<System.Windows.Forms.DataGridViewRow> sorted = byId.Values
-            .OrderByDescending(row => ParseDateCell(row))
-            .ToList();
-
-        _loading = true;
-        ordersDataGridView.Rows.Clear();
-        foreach (System.Windows.Forms.DataGridViewRow row in sorted)
-        {
-            ordersDataGridView.Rows.Add(row);
-        }
-        _loading = false;
-
-        // La marca sigue al mismo identificador donde haya quedado (regla 4 de
-        // la skill «seleccionar-cliente»).
-        _currentOrderId = currentId;
-        EnsureCurrentOrderExists();
-        System.Windows.Forms.DataGridViewRow? currentRow = FindRowById(currentId);
-        if (currentRow is not null)
-        {
-            currentRow.Selected = true;
-        }
-    }
-
-    // Fecha de una fila como DateTime (MinValue si no se puede leer).
-    private static DateTime ParseDateCell(System.Windows.Forms.DataGridViewRow row)
-    {
-        string text = CellText(row, "orderDateColumn");
-        return DateTime.TryParseExact(text, "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime date)
-            ? date
-            : DateTime.MinValue;
-    }
-
-    /// <summary>
-    /// Retira de la vista las filas totalmente vacías (nunca se guardan).
-    /// </summary>
-    private void RemoveEmptyRows()
-    {
-        for (int i = ordersDataGridView.Rows.Count - 1; i >= 0; i--)
-        {
-            if (IsEmptyRow(ordersDataGridView.Rows[i]))
-            {
-                ordersDataGridView.Rows.RemoveAt(i);
-            }
-        }
     }
 
     /// <summary>
@@ -977,26 +905,13 @@ public partial class OrderForm : System.Windows.Forms.Form
 
         foreach (Order order in current)
         {
-            if (!savedById.TryGetValue(order.Id, out Order? saved) || !OrdersEqual(order, saved))
+            if (!savedById.TryGetValue(order.Id, out Order? saved) || !RecordComparison.Equal(order, saved))
             {
                 return true;
             }
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// Compara dos movimientos campo a campo.
-    /// </summary>
-    private static bool OrdersEqual(Order a, Order b)
-    {
-        return a.Kind == b.Kind
-            && a.OrderDate == b.OrderDate
-            && a.Amount == b.Amount
-            && string.Equals(a.Reference, b.Reference, StringComparison.Ordinal)
-            && string.Equals(a.Description, b.Description, StringComparison.Ordinal)
-            && a.ClientId == b.ClientId;
     }
 
     /// <summary>

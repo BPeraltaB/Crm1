@@ -13,7 +13,7 @@ namespace Crm1.WindowsForms.Services;
 /// antiguos JSON (una sola vez, sin borrarlos) y queda como almacén activo de
 /// la aplicación.
 /// </summary>
-public sealed class SqlDataStore : IDataStore
+public sealed partial class SqlDataStore : IDataStore
 {
     // Marca de la migración única desde los JSON (specs/006, sección 4).
     private const string MigrationKey = "json_migration";
@@ -67,10 +67,7 @@ public sealed class SqlDataStore : IDataStore
             ExecuteNonQuery(connection, transaction, "DELETE FROM Clients");
             foreach (Client client in clients)
             {
-                InsertRow(connection, transaction, "Clients", client.Id, client.FirstName, client.LastName1,
-                    client.LastName2, client.TaxId, client.Phone, client.Email, client.Address, client.PostalCode,
-                    client.City, client.Province, client.Notes, client.RegistrationDate,
-                    client.Status == ClientStatus.Inactive ? nameof(ClientStatus.Inactive) : nameof(ClientStatus.Active));
+                InsertClientRow(connection, transaction, client);
             }
             transaction.Commit();
             return null;
@@ -92,10 +89,7 @@ public sealed class SqlDataStore : IDataStore
             ExecuteNonQuery(connection, transaction, "DELETE FROM Contacts");
             foreach (Contact contact in contacts)
             {
-                InsertRow(connection, transaction, "Contacts", contact.Id, contact.FirstName, contact.LastName1,
-                    contact.LastName2, contact.TaxId, contact.Phone, contact.Email, contact.Address, contact.PostalCode,
-                    contact.City, contact.Province, contact.Notes, contact.RegistrationDate,
-                    contact.Status == ContactStatus.Discarded ? nameof(ContactStatus.Discarded) : nameof(ContactStatus.Pending));
+                InsertContactRow(connection, transaction, contact);
             }
             transaction.Commit();
             return null;
@@ -234,20 +228,14 @@ public sealed class SqlDataStore : IDataStore
                 ExecuteNonQuery(connection, transaction, "DELETE FROM Clients");
                 foreach (Client client in clients)
                 {
-                    InsertRow(connection, transaction, "Clients", client.Id, client.FirstName, client.LastName1,
-                        client.LastName2, client.TaxId, client.Phone, client.Email, client.Address, client.PostalCode,
-                        client.City, client.Province, client.Notes, client.RegistrationDate,
-                        client.Status == ClientStatus.Inactive ? nameof(ClientStatus.Inactive) : nameof(ClientStatus.Active));
+                    InsertClientRow(connection, transaction, client);
                 }
 
                 List<Contact> contacts = _legacyJsonStore.LoadContacts();
                 ExecuteNonQuery(connection, transaction, "DELETE FROM Contacts");
                 foreach (Contact contact in contacts)
                 {
-                    InsertRow(connection, transaction, "Contacts", contact.Id, contact.FirstName, contact.LastName1,
-                        contact.LastName2, contact.TaxId, contact.Phone, contact.Email, contact.Address, contact.PostalCode,
-                        contact.City, contact.Province, contact.Notes, contact.RegistrationDate,
-                        contact.Status == ContactStatus.Discarded ? nameof(ContactStatus.Discarded) : nameof(ContactStatus.Pending));
+                    InsertContactRow(connection, transaction, contact);
                 }
 
                 SetSchemaValue(connection, transaction, MigrationKey, "done");
@@ -439,55 +427,30 @@ public sealed class SqlDataStore : IDataStore
     /// <summary>
     /// Reasigna en bloque las tareas, recordatorios, presupuestos y
     /// oportunidades de un futuro cliente que se convierte en cliente
-    /// (specs/003 §7, specs/005, specs/007, specs/009 y specs/011): todas
+    /// (specs/003 §6, specs/005, specs/007, specs/009 y specs/011): todas
     /// las filas con vínculo al futuro indicado pasan a apuntar al cliente
     /// nuevo, en una transacción (o no cambia ninguna). Devuelve cuántas filas
     /// se han reasignado. Los vínculos a otros registros no se tocan.
     /// </summary>
-    public int RelinkRelatedRecords(Guid prospectId, Guid clientId) => Execute(connection =>
+    public int RelinkRelatedRecords(Guid prospectId, Guid clientId) =>
+        InTransaction((connection, transaction) => RelinkRelatedRecords(connection, transaction, prospectId, clientId));
+
+    private static int RelinkRelatedRecords(SqliteConnection connection, SqliteTransaction transaction,
+        Guid prospectId, Guid clientId)
     {
-        EnsureSchemaAndMigrate(connection);
-        using SqliteTransaction transaction = connection.BeginTransaction();
-        try
+        int count = 0;
+        foreach (string table in new[] { "Tasks", "Reminders", "Quotes", "Opportunities" })
         {
-            int count = 0;
             count += ExecuteNonQuery(connection, transaction,
-                "UPDATE Tasks SET RelatedId = @clientId, RelatedType = @clientType " +
+                $"UPDATE {table} SET RelatedId = @clientId, RelatedType = @clientType " +
                 "WHERE RelatedId = @prospectId AND RelatedType = @prospectType",
                 ("@clientId", clientId.ToString()),
                 ("@clientType", nameof(TaskRelatedType.Client)),
                 ("@prospectId", prospectId.ToString()),
                 ("@prospectType", nameof(TaskRelatedType.Prospect)));
-            count += ExecuteNonQuery(connection, transaction,
-                "UPDATE Reminders SET RelatedId = @clientId, RelatedType = @clientType " +
-                "WHERE RelatedId = @prospectId AND RelatedType = @prospectType",
-                ("@clientId", clientId.ToString()),
-                ("@clientType", nameof(TaskRelatedType.Client)),
-                ("@prospectId", prospectId.ToString()),
-                ("@prospectType", nameof(TaskRelatedType.Prospect)));
-            count += ExecuteNonQuery(connection, transaction,
-                "UPDATE Quotes SET RelatedId = @clientId, RelatedType = @clientType " +
-                "WHERE RelatedId = @prospectId AND RelatedType = @prospectType",
-                ("@clientId", clientId.ToString()),
-                ("@clientType", nameof(TaskRelatedType.Client)),
-                ("@prospectId", prospectId.ToString()),
-                ("@prospectType", nameof(TaskRelatedType.Prospect)));
-            count += ExecuteNonQuery(connection, transaction,
-                "UPDATE Opportunities SET RelatedId = @clientId, RelatedType = @clientType " +
-                "WHERE RelatedId = @prospectId AND RelatedType = @prospectType",
-                ("@clientId", clientId.ToString()),
-                ("@clientType", nameof(TaskRelatedType.Client)),
-                ("@prospectId", prospectId.ToString()),
-                ("@prospectType", nameof(TaskRelatedType.Prospect)));
-            transaction.Commit();
-            return count;
         }
-        catch
-        {
-            transaction.Rollback();
-            throw;
-        }
-    });
+        return count;
+    }
 
     /// <summary>
     /// Carga los presupuestos guardados (specs/009). Una base sin ellos
@@ -497,15 +460,7 @@ public sealed class SqlDataStore : IDataStore
     public List<Quote> LoadQuotes() => Execute(connection =>
     {
         EnsureSchemaAndMigrate(connection);
-        var quotes = new List<Quote>();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Id, QuoteDate, Amount, Reference, Description, Status, RelatedId, RelatedType, OrderId FROM Quotes";
-        using SqliteDataReader reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            quotes.Add(MapQuote(reader));
-        }
-        return quotes;
+        return LoadTable(connection, "Quotes", MapQuote);
     });
 
     /// <summary>
@@ -543,15 +498,7 @@ public sealed class SqlDataStore : IDataStore
     public List<Order> LoadOrders() => Execute(connection =>
     {
         EnsureSchemaAndMigrate(connection);
-        var orders = new List<Order>();
-        using var command = connection.CreateCommand();
-        command.CommandText = "SELECT Id, Kind, OrderDate, Amount, Reference, Description, ClientId FROM Orders";
-        using SqliteDataReader reader = command.ExecuteReader();
-        while (reader.Read())
-        {
-            orders.Add(MapOrder(reader));
-        }
-        return orders;
+        return LoadTable(connection, "Orders", MapOrder);
     });
 
     /// <summary>
@@ -674,12 +621,20 @@ public sealed class SqlDataStore : IDataStore
     }
 
     // Carga todas las filas de una tabla y las convierte con el mapeador.
-    private static List<T> LoadTable<T>(SqliteConnection connection, string table, Func<SqliteDataReader, T> map)
+    private static List<T> LoadTable<T>(SqliteConnection connection, string table, Func<SqliteDataReader, T> map,
+        SqliteTransaction? transaction = null)
     {
         var items = new List<T>();
         using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT Id, FirstName, LastName1, LastName2, TaxId, Phone, Email, Address, PostalCode, City, Province, Notes, RegistrationDate, Status FROM " + table;
+        command.Transaction = transaction;
+        command.CommandText = table switch
+        {
+            "Clients" or "Contacts" =>
+                "SELECT Id, FirstName, LastName1, LastName2, TaxId, Phone, Email, Address, PostalCode, City, Province, Notes, RegistrationDate, Status FROM " + table,
+            "Quotes" => "SELECT Id, QuoteDate, Amount, Reference, Description, Status, RelatedId, RelatedType, OrderId FROM Quotes",
+            "Orders" => "SELECT Id, Kind, OrderDate, Amount, Reference, Description, ClientId FROM Orders",
+            _ => throw new ArgumentOutOfRangeException(nameof(table))
+        };
 
         using SqliteDataReader reader = command.ExecuteReader();
         while (reader.Read())
@@ -750,6 +705,18 @@ public sealed class SqlDataStore : IDataStore
         RelatedId = Guid.Parse(Text(reader, 4)),
         RelatedType = Enum.Parse<TaskRelatedType>(Text(reader, 5))
     };
+
+    private static void InsertClientRow(SqliteConnection connection, SqliteTransaction transaction, Client client) =>
+        InsertRow(connection, transaction, "Clients", client.Id, client.FirstName, client.LastName1,
+            client.LastName2, client.TaxId, client.Phone, client.Email, client.Address, client.PostalCode,
+            client.City, client.Province, client.Notes, client.RegistrationDate,
+            client.Status == ClientStatus.Inactive ? nameof(ClientStatus.Inactive) : nameof(ClientStatus.Active));
+
+    private static void InsertContactRow(SqliteConnection connection, SqliteTransaction transaction, Contact contact) =>
+        InsertRow(connection, transaction, "Contacts", contact.Id, contact.FirstName, contact.LastName1,
+            contact.LastName2, contact.TaxId, contact.Phone, contact.Email, contact.Address, contact.PostalCode,
+            contact.City, contact.Province, contact.Notes, contact.RegistrationDate,
+            contact.Status == ContactStatus.Discarded ? nameof(ContactStatus.Discarded) : nameof(ContactStatus.Pending));
 
     // Inserta una fila parametrizada en la tabla indicada.
     private static void InsertRow(SqliteConnection connection, SqliteTransaction transaction, string table,

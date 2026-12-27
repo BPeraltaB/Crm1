@@ -1,7 +1,14 @@
 # Estado de CRM1
 
 ## Sesión
-- Fecha de actualización: 25 de noviembre de 2026
+- Fecha de actualización: 27 de diciembre de 2026.
+
+## Correcciones de integridad — bloque 1 de 4
+- Corregidos los problemas 1–5. Al guardar, Clientes, Futuros clientes, Presupuestos y Pedidos aplican las diferencias por Id contra la instantánea cargada (`SqlDataStore.Changes.cs`, `RecordComparison`). Si otro módulo modificó la misma fila, se avisa y se conserva la edición. El sello de la base solo decide cuándo refrescar una vista limpia. Evitar reconstruir la tabla completa a partir de una vista antigua.
+- Una transacción incluye conversiones, clientes, bajas de futuros, reasignaciones de tareas, recordatorios, oportunidades y presupuestos, pedidos y aceptaciones. Se admite más de una conversión por guardado y se comprueba la identidad por Id incluso con homónimos. Los filtros y la selección se actualizan tras confirmar. Sin cambios de esquema, dependencias ni diseño.
+- `CriticalSaveTests`: 19 casos nuevos con formularios reales en bases aisladas, incluidos fallos SQLite y reintentos. Compilación con MSBuild de Visual Studio 2022 y `dotnet build` sin errores ni advertencias; 466/466 pruebas correctas. Arranque, avisos, copia diaria y cierre comprobados con una copia aislada de la instalación para evitar que la caducidad automática altere el original.
+- Copia previa: `Crm1.WindowsForms/bin/Debug/net8.0-windows/Data/backup/antes-bloque1-20261227-230123.db`. SHA-256 de la copia y la base original: `806884081CBC9E7F61B739AE9A1A4B945DBDDE9AFCF9FF0A35077CD93E14DC96`. SQLite íntegra; sin documentos duplicados, propietarios ausentes ni enlaces rotos a pedidos.
+- Pendientes de la revisión: bloque 2 (6–7), eliminación de registros vinculados y gestión de base dañada; bloque 3 (8–9), navegación desde búsqueda y filas ocultas; bloque 4 (10–13), botones recortados, activación de Cancelar para conversiones y aceptaciones, y mensaje de caducidad.
 
 ## Clientes
 - **Corpus unificado del 25/11**: 30 clientes de prueba (24 activos, 6 inactivos; 8 empresas con CIF, 2-4 con NIE) en `Data/crm1.db`, generados por la herramienta regenerable %TEMP%\opencode\crm1-seed-completo (determinista, semilla 2026; reemplaza las 7 tablas). Documentos con control válido (DNI/NIE/CIF, algoritmos del propio programa vía IsValid) y únicos; tríos CP/ciudad/provincia leídos del catálogo real; altas repartidas 2025-2026. Los 3 primeros son «estrellas» (empresa/DNI/NIE) con TODO enlazado. No se suben a git; las herramientas antiguas (%TEMP%\opencode\generar-datos-prueba.ps1, crm1-seed-tareas/recordatorios/presupuestos/oportunidades) siguen regenerando sus corpus parciales.
@@ -13,7 +20,7 @@
 - No hay proyectos registrados todavía.
 
 ## Presupuestos y pedidos (datos de prueba)
-- Corpus del 25/11: 34 presupuestos (12 Pendientes — tres exactamente en día 15/23/27 de validez para los avisos, ninguno > 30 días —, 15 Aceptados con pedido enlazado y coherente, 7 Descartados) y 26 movimientos (17 pedidos y 9 abonos) repartidos entre 2025 y 2026 (neto global 69.642,40 €; las 3 estrellas de cliente con 3 pedidos + 2 abonos cada una). Reglas verificadas por el generador: pedidos solo de clientes, OrderId/fecha/precio/referencia/descripción idénticos entre presupuesto aceptado y su pedido.
+- Base revisada el 27/12: 34 presupuestos (12 pendientes, 15 aceptados, 7 descartados). De los aceptados, 14 tienen pedido enlazado y uno corresponde a un futuro pendiente de convertir. Hay 26 movimientos. Al consultar vínculos, excluir también `trim(OrderId) = ''`: así se almacena la ausencia de pedido. Al abrir la aplicación se aplica la caducidad según la fecha actual.
 
 ## Oportunidades
 - Corpus del 25/11: 43 oportunidades en `Data/crm1.db` (16 ganadas, 10 perdidas, 9 en curso, resto nuevas; ~30% sin valor estimado) sobre el corpus unificado, con la herramienta %TEMP%\opencode\crm1-seed-completo.

@@ -5,7 +5,7 @@
 ## 1. Objetivo
 
 - **Presupuesto**: registro ligero (fecha, precio, referencia y descripción) vinculado a un **cliente o futuro cliente**, con estado Pendiente / Aceptado / Descartado. Un futuro cliente **solo puede tener presupuestos**: si tuviera un pedido, ya sería cliente.
-- **Pedido**: registro (fecha, precio, referencia y descripción) **solo de clientes**; puede crearse directamente o nacer de un presupuesto aceptado, heredando fecha, precio, referencia y descripción.
+- **Pedido**: registro (fecha, precio, referencia y descripción) **solo de clientes**; puede crearse directamente o nacer de un presupuesto aceptado. En este último caso lleva la fecha de aceptación y hereda precio, referencia y descripción.
 - **Abono**: igual que un pedido pero resta en los totales (devoluciones, descuentos); se introduce con precio positivo.
 - **Totales**: por año y por cliente (pedidos − abonos = consumo neto), con selector de año para comparar.
 
@@ -69,17 +69,18 @@
 2. El presupuesto pasa a **Aceptado** y **queda en el historial** (para ver cuántos acepta cada cliente); el **pedido se crea aparte**, heredando **precio, referencia (el número que los vincula) y descripción**, con Tipo «Pedido», `OrderId` del presupuesto enlazado y **fecha del día de la aceptación** — no la del presupuesto (decisión del usuario, 18/11: aunque el pedido real aún no exista en el programa de administración, el número lo vincula y la fecha refleja cuándo se aceptó).
 3. Si el presupuesto es de un **cliente**: el pedido se crea directamente (en memoria; al Guardar).
 4. Si es de un **futuro cliente**: aviso — «Para crear el pedido, [nombre] debe ser cliente con todos sus datos. ¿Convertirlo ahora?»:
-   - **Sí** y el futuro cumple las reglas de clientes → conversión con sus **dos confirmaciones** (specs/003 §7): cliente nuevo Activo; su presupuesto, tareas y recordatorios se revinculan; el pedido se crea a nombre del cliente nuevo.
+   - **Sí** y el futuro cumple las reglas de clientes → conversión con sus **dos confirmaciones** (specs/003 §6): cliente nuevo Activo; sus presupuestos, tareas, recordatorios y oportunidades se revinculan; el pedido se crea a nombre del cliente nuevo.
    - **Sí** pero faltan datos → lista de carencias; el presupuesto queda **Aceptado sin pedido**.
    - **No** → Aceptado sin pedido.
 5. **Recuperación**: un presupuesto Aceptado con `OrderId` vacío cambia el botón a **«Crear pedido»**, que repite el punto 3 o 4 (sin re-marcar el estado, que ya es Aceptado).
 6. **Oferta de conversión al Guardar** (implementado, decisión del usuario 18/11): si al Guardar un presupuesto queda **Aceptado de un futuro cliente sin pedido** —por cambio manual del Estado, fila nueva o un «No» anterior— se avisa («Un futuro cliente no puede tener pedidos… ¿Convertirlo ahora?») y, si se acepta, la conversión en línea se hace en ese momento (carencias si faltan datos, doble confirmación, revinculación y pedidos heredados de todos sus presupuestos Aceptados sin pedido). A un futuro al que ya se ofreció en la sesión no se le vuelve a preguntar; si se declina o faltan datos, el presupuesto queda Aceptado sin pedido como «pendiente de convertir» (§10).
 7. Todo en memoria hasta **Guardar**; Cancelar sin edición deshace las aceptaciones pendientes (como las conversiones de ContactForm).
-7. **Orden de escritura al Guardar** (aceptación con conversión): alta del cliente en `Clients` → revinculación de tareas, recordatorios, presupuestos y oportunidades al cliente nuevo → `Contacts` sin el futuro → pedidos nuevos en `Orders` → `Quotes` con el estado y el `OrderId`. Cada fallo se muestra tal cual ocurrió y no se guarda nada más (constitución, punto 5). Sin conversión: `Orders` primero y `Quotes` después.
+8. **Guardado atómico**: todas las conversiones, reasignaciones, pedidos generados y cambios de presupuestos del mismo Guardar se confirman en una única transacción (specs/006 §3). Si falla un paso, se revierte todo y se puede reintentar. Todos los presupuestos del futuro convertido pasan al cliente nuevo, incluidos los de otros años y estados. Una vista filtrada al futuro sigue al nuevo cliente.
+9. **Varias aceptaciones**: se registra una petición de pedido por presupuesto y una conversión por identificador de futuro. Al guardar se comprueban los titulares y se usan los datos definitivos del presupuesto. Si se retira la aceptación antes de guardar, se descarta la petición de pedido. Los nuevos vínculos se muestran tras confirmar la transacción. Si una conversión se ofreció durante un Guardar que falló, se vuelve a confirmar al reintentarlo.
 
 ## 5. Reglas de negocio (QuoteService / OrderService)
 
-- **Fecha obligatoria**, válida en dd/MM/aaaa y, **solo al dar de alta** (Nuevo), **nunca anterior a hoy** (decisión del usuario, 18/11/2026, afinada el mismo día): al Guardar una fila nueva con fecha pasada salta el mensaje «La fecha no puede ser anterior a hoy.», la celda queda marcada con borde rojo y la edición sigue abierta. **Modificar un registro existente nunca se bloquea por su fecha histórica** — así un presupuesto pendiente antiguo puede aceptarse (sus demás reglas sí aplican) — y las filas guardadas sin cambios se reescriben tal cual sin revalidar su fecha, de modo que el historial previo a la regla permanece y sigue alimentando los totales por año («La celda está vacía.» / «La fecha no es válida (dd/mm/aaaa).» / «La fecha no puede ser anterior a hoy.»).
+- **Fecha obligatoria**, válida en dd/MM/aaaa y, **solo al dar de alta** (Nuevo), **nunca anterior a hoy** (decisión del usuario, 18/11/2026, afinada el mismo día): al Guardar una fila nueva con fecha pasada salta el mensaje «La fecha no puede ser anterior a hoy.», la celda queda marcada con borde rojo y la edición sigue abierta. **Modificar un registro existente nunca se bloquea por su fecha histórica**. Las filas sin cambios se conservan sin reescribirlas ni revalidar su fecha. El historial sigue alimentando los totales por año.
 - **Precio obligatorio**, en formato español — se admite coma o punto como decimal y puntos de miles con coma («1.234,56», «1234,56», «1234.56») — y **mayor que cero** («La celda está vacía.» / «El precio no es válido (usa el formato 1234,56).» / «El precio debe ser mayor que cero.»).
 - **Estado / Tipo** pertenecientes a sus desplegables («El estado no es válido.» / «El tipo no es válido.»).
 - **Vínculo obligatorio**: presupuesto → cliente o futuro existente y del tipo correcto; pedido/abono → **cliente existente** («Debes elegir un cliente o futuro cliente.» / «Debes elegir un cliente.»).
@@ -89,7 +90,7 @@
 ## 6. Almacenamiento (specs/006)
 
 - Tablas **`Quotes`** e **`Orders`** en `Data/crm1.db`, espejo de los modelos: fechas ISO `yyyy-MM-dd`, enums como nombre del valor, `Amount` como texto en cultura invariable («1234.56», exacto para decimal), `OrderId` TEXT nulable.
-- `LoadQuotes`/`SaveQuotes` y `LoadOrders`/`SaveOrders` en `SqlDataStore`, fuera de `IDataStore`, escritura transaccional e independiente del resto de tablas. Sin migración (dato nuevo).
+- `SqlDataStore` conserva `LoadQuotes`/`SaveQuotes` y `LoadOrders`/`SaveOrders`. Los formularios guardan por identificador (specs/006 §3). Una edición abierta en Pedidos conserva los pedidos que se generen mientras tanto desde Presupuestos, incluso filtrando por otro cliente.
 - **`RelinkRelatedRecords` se extiende a `Quotes`**: la conversión de un futuro (desde ContactForm o desde el propio QuoteForm) también reasigna sus presupuestos; los pedidos nunca están en futuros.
 
 ## 7. Integración
@@ -122,10 +123,11 @@
 - **Cuándo se comprueba**: al **abrir** y al **cerrar** la aplicación (para no perder ningún aviso si algo caduca con la app abierta), junto a los avisos de recordatorios de specs/007 §7; un único diálogo combina caducados y por caducar, cada línea con descripción/referencia, registro vinculado y días restantes. Nunca bloquea el cierre; un fallo de lectura o escritura es un error visible y la aplicación sigue (constitución, punto 5).
 - Los avisos de recordatorios propiamente dichos siguen en specs/007; este mecanismo es independiente y derivado.
 
-## 9. Pruebas (planificadas)
+## 9. Pruebas
 
 - `QuoteServiceTests`/`OrderServiceTests`: una por regla (fecha, precio vacío/inválido/cero, formatos admitidos incluidos miles con coma, estado/tipo, vínculo y tipo de vínculo, pedido solo a cliente) y totales por año con abonos (neto).
 - `SqlDataStoreTests`: recarga de Quotes/Orders con decimales exactos, referencias y OrderId; independencia; `RelinkRelatedRecords` moviendo también presupuestos.
 - `QuoteFormUiTests`: carga descendente, aceptar de cliente (pedido en memoria → Guardar escribe Orders+Quotes), aceptar de futuro con conversión completa (revinculación incluida), carencias → Aceptado sin pedido, «No» → Aceptado sin pedido, «Crear pedido» de recuperación, Cancelar deshace, selector de año y totales.
 - `OrderFormUiTests`: carga, abonos que restan en el neto, totales por año y por cliente filtrado, CRUD completo y fila nueva «Pedido».
+- `CriticalSaveTests`: edición entre módulos, filtros de registro y año, varias conversiones antes de guardar, homónimos, conflictos y reversión de fallos SQL con reintento o cancelación.
 - `SearchServiceTests`/`SearchFormUiTests`: los nuevos tipos en la tabla inferior y su navegación.

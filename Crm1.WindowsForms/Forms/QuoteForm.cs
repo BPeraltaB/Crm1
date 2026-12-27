@@ -8,8 +8,8 @@ namespace Crm1.WindowsForms.Forms;
 /// Formulario del módulo de presupuestos (specs/009): registro de que un
 /// cliente o futuro cliente pidió un presupuesto —el documento vive en el
 /// programa de administración— con su aceptación: al aceptar, el presupuesto
-/// queda en el historial y el pedido se crea aparte heredando fecha, precio,
-/// referencia y descripción. La lógica de negocio vive en QuoteService
+/// queda en el historial y el pedido se crea con la fecha de aceptación,
+/// precio, referencia y descripción. La lógica de negocio vive en QuoteService
 /// (constitución, punto 3).
 /// </summary>
 public partial class QuoteForm : System.Windows.Forms.Form
@@ -84,33 +84,15 @@ public partial class QuoteForm : System.Windows.Forms.Form
     private Guid? _filterId;
     private string _filterText = string.Empty;
 
-    // Presupuestos ocultos por el filtro: se conservan en memoria y se guardan
-    // junto con los visibles, así el filtro nunca hace perder datos.
-    private List<Quote> _hiddenQuotes = new();
-
-    // Pedido generado por cada presupuesto aceptado (OrderId de specs/009);
-    // null = aún sin pedido. Se aplica al guardar.
+    // Vínculos ya guardados. Las peticiones de pedido se mantienen aparte
+    // hasta que se confirmen también los cambios del presupuesto.
     private readonly Dictionary<Guid, Guid?> _quoteOrderIds = new();
 
-    // Pedidos nacidos de aceptaciones, pendientes de Guardar.
-    private readonly List<Order> _pendingOrders = new();
-
-    // Conversión en línea de un futuro cliente al aceptar su presupuesto
-    // (specs/009 §4.3): se materializa al Guardar; null = sin conversión.
-    private Contact? _conversionContact;
-    private Client? _conversionClient;
-
-    // Aceptaciones de esta sesión, con lo necesario para deshacerlas con
-    // Cancelar (tercera capa de seguridad, como las conversiones de ContactForm).
-    private sealed class AcceptUndo
-    {
-        public Guid QuoteId { get; init; }
-        public string PreviousStatusText { get; init; } = string.Empty;
-        public Guid? PreviousOrderId { get; init; }
-        public string PreviousRelatedText { get; init; } = string.Empty;
-    }
-
-    private readonly List<AcceptUndo> _sessionAccepts = new();
+    // Una petición por presupuesto y una sola conversión por futuro, aunque
+    // se acepten varios presupuestos antes de pulsar Guardar.
+    private readonly Dictionary<Guid, PendingOrder> _pendingOrders = new();
+    private readonly Dictionary<Guid, ClientConversion> _pendingConversions = new();
+    private readonly HashSet<Guid> _sessionAccepts = new();
 
     // Futuros a los que ya se ofreció la conversión en esta sesión (botón
     // Aceptar u oferta al Guardar): no se les vuelve a molestar.
@@ -289,21 +271,26 @@ public partial class QuoteForm : System.Windows.Forms.Form
             return;
         }
 
+        _conversionOfferedProspects.Clear();
+        DisplayQuotes(quotes, clients, contacts, null);
+    }
+
+    private void DisplayQuotes(List<Quote> quotes, List<Client> clients, List<Contact> contacts, Guid? selectedId)
+    {
         _loading = true;
         quotesDataGridView.Rows.Clear();
         PopulateRelatedColumn(clients, contacts);
 
-        // Con el filtro activo solo se muestran los presupuestos del registro
-        // vinculado; los demás quedan ocultos y se conservan para Guardar.
+        // La instantánea para Guardar contiene exclusivamente la vista cargada.
         List<Quote> visible = quotes;
         if (_filterId is Guid filterId && _filterType is TaskRelatedType filterType)
         {
             visible = quotes.Where(quote => quote.RelatedId == filterId && quote.RelatedType == filterType).ToList();
-            _hiddenQuotes = quotes.Where(quote => quote.RelatedId != filterId || quote.RelatedType != filterType).ToList();
-        }
-        else
-        {
-            _hiddenQuotes.Clear();
+            if (_relatedTextById.TryGetValue(filterId, out string? text))
+            {
+                _filterText = text;
+                filterLabel.Text = $"Presupuestos de: {text}";
+            }
         }
 
         _quoteOrderIds.Clear();
@@ -318,10 +305,8 @@ public partial class QuoteForm : System.Windows.Forms.Form
         _dirty = false;
         _canSave = true;
         _pendingOrders.Clear();
-        _conversionContact = null;
-        _conversionClient = null;
+        _pendingConversions.Clear();
         _sessionAccepts.Clear();
-        _conversionOfferedProspects.Clear();
         _lastDatabaseStamp = GetDatabaseStamp();
 
         // Sin presupuesto actual hasta que el usuario marque una fila con un
@@ -330,6 +315,11 @@ public partial class QuoteForm : System.Windows.Forms.Form
         quotesDataGridView.ClearSelection();
         PopulateYearFilter(visible);
         ApplyFilters();
+        if (FindRowById(selectedId) is { Visible: true } selected)
+        {
+            quotesDataGridView.CurrentCell = selected.Cells["quoteDateColumn"];
+            selected.Selected = true;
+        }
         UpdateButtonStates();
     }
 
@@ -375,11 +365,6 @@ public partial class QuoteForm : System.Windows.Forms.Form
         _relatedByText[text] = (id, type);
         _relatedTextById[id] = text;
         relatedColumn.Items.Add(text);
-
-        // Las reglas deben conocer también los registros añadidos en marcha
-        // (p. ej. el cliente que nace al aceptar el presupuesto de un futuro,
-        // specs/009 §4.3): el servicio se reconstruye con el mapa completo.
-        _quoteService = new QuoteService(_relatedByText.Values.ToDictionary(item => item.Id, item => item.Type));
     }
 
     // Nombre para mostrar: nombre y apellidos no vacíos (razón social en
@@ -582,13 +567,16 @@ public partial class QuoteForm : System.Windows.Forms.Form
 
         string status = CellText(row, "statusColumn");
         Guid quoteId = row.Tag is Guid id ? id : Guid.Empty;
-        if (status == "Pendiente")
+        if (_quoteOrderIds.GetValueOrDefault(quoteId) is not null || _pendingOrders.ContainsKey(quoteId))
+        {
+            acceptButton.Enabled = false;
+        }
+        else if (status == "Pendiente")
         {
             acceptButton.Text = "Aceptar";
             acceptButton.Enabled = true;
         }
-        else if (status == "Aceptado"
-            && (!_quoteOrderIds.TryGetValue(quoteId, out Guid? orderId) || orderId is null))
+        else if (status == "Aceptado")
         {
             acceptButton.Text = "Crear pedido";
             acceptButton.Enabled = true;
@@ -816,7 +804,7 @@ public partial class QuoteForm : System.Windows.Forms.Form
 
     /// <summary>
     /// Acepta el presupuesto marcado (specs/009 §4.3): pasa a Aceptado y
-    /// queda en el historial; el pedido se crea aparte heredando fecha,
+    /// queda en el historial; el pedido se crea aparte heredando el
     /// precio, referencia y descripción. Con «Crear pedido» (Aceptado sin
     /// pedido) repite solo la creación del pedido.
     /// </summary>
@@ -848,13 +836,11 @@ public partial class QuoteForm : System.Windows.Forms.Form
             return;
         }
 
-        // Identificador estable también para filas nuevas aún sin guardar.
-        if (row.Tag is not Guid quoteId)
+        if (quote.OrderId is not null || _pendingOrders.ContainsKey(quote.Id)
+            || quote.Status == QuoteStatus.Dismissed)
         {
-            quoteId = Guid.NewGuid();
-            row.Tag = quoteId;
+            return;
         }
-        quote.Id = quoteId;
 
         string relatedName = CellText(row, "relatedColumn");
         string dateText = quote.QuoteDate.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
@@ -872,18 +858,12 @@ public partial class QuoteForm : System.Windows.Forms.Form
                 return;
             }
 
-            _sessionAccepts.Add(new AcceptUndo
-            {
-                QuoteId = quoteId,
-                PreviousStatusText = "Pendiente",
-                PreviousOrderId = _quoteOrderIds.GetValueOrDefault(quoteId),
-                PreviousRelatedText = relatedName
-            });
-
+            _sessionAccepts.Add(quote.Id);
             row.Cells["statusColumn"].Value = "Aceptado";
         }
 
-        CreatePendingOrder(row, quote, relatedName);
+        CreatePendingOrder(quote, relatedName);
+        ApplyFilters();
     }
 
     /// <summary>
@@ -891,17 +871,12 @@ public partial class QuoteForm : System.Windows.Forms.Form
     /// un cliente; si es de un futuro cliente, ofrece convertirlo en cliente
     /// en línea (specs/009 §4.3).
     /// </summary>
-    private void CreatePendingOrder(System.Windows.Forms.DataGridViewRow row, Quote quote, string relatedName)
+    private void CreatePendingOrder(Quote quote, string relatedName)
     {
-        if (quote.RelatedType == TaskRelatedType.Client)
+        if (quote.RelatedType == TaskRelatedType.Client || _pendingConversions.ContainsKey(quote.RelatedId))
         {
-            Order order = NewOrderFromQuote(quote, quote.RelatedId);
-            _pendingOrders.Add(order);
-            _quoteOrderIds[quote.Id] = order.Id;
+            _pendingOrders.Add(quote.Id, new PendingOrder(quote.RelatedId, DateTime.Today));
             _dirty = true;
-
-            ApplyFilters();
-            UpdateAcceptButton();
             Prompt(
                 "El presupuesto queda Aceptado y el pedido se creará al pulsar Guardar.",
                 "CRM1 — Aceptar presupuesto",
@@ -930,107 +905,17 @@ public partial class QuoteForm : System.Windows.Forms.Form
             return;
         }
 
-        ConvertProspectInline(row, quote, relatedName);
-    }
-
-    /// <summary>
-    /// Conversión en línea del futuro cliente vinculado al presupuesto
-    /// aceptado (specs/009 §4.3 y specs/003 §7): valida sus datos, pide las
-    /// dos confirmaciones y deja la conversión en memoria hasta Guardar.
-    /// </summary>
-    private void ConvertProspectInline(System.Windows.Forms.DataGridViewRow row, Quote quote, string relatedName)
-    {
         try
         {
-            List<Contact> contacts = _dataStore!.LoadContacts();
-            List<Client> clients = _dataStore.LoadClients();
-            Contact? contact = contacts.FirstOrDefault(existing => existing.Id == quote.RelatedId);
-            if (contact is null)
+            if (ConfirmConversion(quote.RelatedId, relatedName) is ClientConversion conversion)
             {
-                Prompt(
-                    "No se encuentra el futuro cliente en la base de datos.\n\n" +
-                    "El presupuesto queda Aceptado sin pedido.",
-                    "CRM1 — Aceptar presupuesto",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
+                _pendingConversions.Add(quote.RelatedId, conversion);
+                _pendingOrders.Add(quote.Id, new PendingOrder(quote.RelatedId, DateTime.Today));
+                _dirty = true;
             }
-
-            if (_catalog is null)
-            {
-                Prompt(
-                    "No se pudo cargar el catálogo de códigos postales; no se puede validar la conversión.\n\n" +
-                    "El presupuesto queda Aceptado sin pedido.",
-                    "CRM1 — Aceptar presupuesto",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            var contactService = new ContactService(_catalog, clients.Select(client => client.TaxId));
-            ConversionResult result = contactService.ConvertToClient(contact);
-            if (!result.Success)
-            {
-                Prompt(
-                    $"{relatedName} no puede convertirse en cliente todavía:\n\n" +
-                    string.Join("\n", result.Errors) +
-                    "\n\nEl presupuesto queda Aceptado sin pedido; completa sus datos y pulsa «Crear pedido».",
-                    "CRM1 — Convertir en cliente",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            // Doble confirmación de la conversión (specs/003 §7).
-            DialogResult first = Prompt(
-                $"Vas a convertir a {relatedName} en cliente con estos datos:\n\n" +
-                ClientSummary(result.Client!) + "\n\n¿Continuar?",
-                "CRM1 — Convertir en cliente",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (first != DialogResult.Yes)
-            {
-                UpdateAcceptButton();
-                return;
-            }
-
-            DialogResult second = Prompt(
-                $"Al guardar, {relatedName} se dará de alta en Clientes, desaparecerá de Futuros clientes " +
-                "y sus tareas, recordatorios, presupuestos y oportunidades pasarán a estar vinculados al cliente nuevo.\n\n" +
-                "¿Confirmas la conversión?",
-                "CRM1 — Confirmar conversión",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (second != DialogResult.Yes)
-            {
-                UpdateAcceptButton();
-                return;
-            }
-
-            _conversionContact = contact;
-            Client newClient = result.Client!;
-            _conversionClient = newClient;
-
-            // El presupuesto pasa a nombre del cliente nuevo también en la
-            // vista; el registro se añade al desplegable si no estaba.
-            string clientText = $"(Cliente) {DisplayName(contact.FirstName, contact.LastName1, contact.LastName2)}";
-            if (!_relatedByText.ContainsKey(clientText))
-            {
-                AddRelatedItem(clientText, newClient.Id, TaskRelatedType.Client);
-            }
-            row.Cells["relatedColumn"].Value = _relatedTextById[newClient.Id];
-
-            Order order = NewOrderFromQuote(quote, newClient.Id);
-            _pendingOrders.Add(order);
-            _quoteOrderIds[quote.Id] = order.Id;
-            _dirty = true;
-
-            ApplyFilters();
-            UpdateAcceptButton();
-            Prompt(
-                "Al guardar se dará de alta al cliente, se reasignarán sus tareas, recordatorios, " +
-                "presupuestos y oportunidades y se creará el pedido.",
-                "CRM1 — Aceptar presupuesto",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            // Un fallo de lectura nunca se presenta como éxito (constitución, 5).
             Prompt(
                 "No se pudo preparar la conversión del futuro cliente.\n\n" + ex.Message,
                 "CRM1 — Error de datos",
@@ -1038,20 +923,64 @@ public partial class QuoteForm : System.Windows.Forms.Form
         }
     }
 
-    // Pedido que nace de un presupuesto aceptado: hereda precio, referencia
-    // (el número que los vincula) y descripción, y su fecha es el DÍA DE LA
-    // ACEPTACIÓN — no la del presupuesto (decisión del usuario, 18/11,
-    // specs/009 §4.3).
-    private static Order NewOrderFromQuote(Quote quote, Guid clientId) => new()
+    /// <summary>
+    /// Conversión en línea del futuro cliente vinculado al presupuesto
+    /// aceptado (specs/009 §4.3 y specs/003 §6): valida sus datos, pide las
+    /// dos confirmaciones y deja la conversión en memoria hasta Guardar.
+    /// </summary>
+    private ClientConversion? ConfirmConversion(Guid prospectId, string relatedName)
     {
-        Id = Guid.NewGuid(),
-        Kind = OrderKind.Order,
-        OrderDate = DateTime.Today,
-        Amount = quote.Amount,
-        Reference = quote.Reference,
-        Description = quote.Description,
-        ClientId = clientId
-    };
+        Contact? contact = _dataStore!.LoadContacts().FirstOrDefault(existing => existing.Id == prospectId);
+        if (contact is null)
+        {
+            throw new InvalidOperationException("El futuro cliente ya no está en la base de datos. Revisa el presupuesto.");
+        }
+
+        if (_catalog is null)
+        {
+            throw new InvalidOperationException("No se pudo cargar el catálogo de códigos postales para validar la conversión.");
+        }
+
+        var service = new ContactService(_catalog, _dataStore.LoadClients().Select(client => client.TaxId));
+        ConversionResult result = service.ConvertToClient(contact);
+        if (!result.Success)
+        {
+            Prompt(
+                $"{relatedName} no puede convertirse en cliente todavía:\n\n" +
+                string.Join("\n", result.Errors) +
+                "\n\nEl presupuesto queda Aceptado sin pedido; completa sus datos y pulsa «Crear pedido».",
+                "CRM1 — Convertir en cliente",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return null;
+        }
+
+        DialogResult first = Prompt(
+            $"Vas a convertir a {relatedName} en cliente con estos datos:\n\n" +
+            ClientSummary(result.Client!) + "\n\n¿Continuar?",
+            "CRM1 — Convertir en cliente",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (first != DialogResult.Yes)
+        {
+            return null;
+        }
+
+        DialogResult second = Prompt(
+            $"Al guardar, {relatedName} se dará de alta en Clientes, desaparecerá de Futuros clientes " +
+            "y sus tareas, recordatorios, presupuestos y oportunidades pasarán a estar vinculados al cliente nuevo.\n\n" +
+            "¿Confirmas la conversión?",
+            "CRM1 — Confirmar conversión",
+            MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        if (second != DialogResult.Yes)
+        {
+            return null;
+        }
+
+        Prompt(
+            "Al guardar se dará de alta al cliente, se reasignarán sus registros y se crearán los pedidos correspondientes.",
+            "CRM1 — Convertir en cliente",
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return new ClientConversion(contact, result.Client!);
+    }
 
     /// <summary>
     /// Al Guardar, detecta presupuestos que quedan Aceptados de un futuro
@@ -1060,22 +989,24 @@ public partial class QuoteForm : System.Windows.Forms.Form
     /// (specs/009 §4.3). A un futuro al que ya se ofreció en esta sesión no
     /// se le vuelve a molestar.
     /// </summary>
-    private void OfferConversionForAcceptedProspectQuotes(List<Quote> quotes, List<int> rowIndexes)
+    private void OfferConversionForAcceptedProspectQuotes(List<Quote> quotes,
+        Dictionary<Guid, ClientConversion> conversions, Dictionary<Guid, PendingOrder> orders)
     {
-        var offeredHere = new HashSet<Guid>();
-        for (int i = 0; i < quotes.Count; i++)
+        var groups = quotes.Where(quote => quote.Status == QuoteStatus.Accepted
+            && quote.RelatedType == TaskRelatedType.Prospect && quote.OrderId is null)
+            .GroupBy(quote => quote.RelatedId);
+        foreach (var group in groups)
         {
-            Quote quote = quotes[i];
-            if (quote.Status != QuoteStatus.Accepted
-                || quote.RelatedType != TaskRelatedType.Prospect
-                || _quoteOrderIds.GetValueOrDefault(quote.Id) is not null
-                || _conversionOfferedProspects.Contains(quote.RelatedId)
-                || !offeredHere.Add(quote.RelatedId))
+            if (_conversionOfferedProspects.Contains(group.Key))
             {
                 continue;
             }
 
-            string relatedName = CellText(quotesDataGridView.Rows[rowIndexes[i]], "relatedColumn");
+            Quote quote = group.First();
+            if (!_relatedTextById.TryGetValue(group.Key, out string? relatedName))
+            {
+                throw new InvalidOperationException("No se encuentra el futuro cliente del presupuesto aceptado.");
+            }
             string quoteName = quote.Description.Length > 0 ? quote.Description
                 : quote.Reference.Length > 0 ? $"con referencia {quote.Reference}"
                 : "sin descripción";
@@ -1086,135 +1017,19 @@ public partial class QuoteForm : System.Windows.Forms.Form
                 "¿Convertirlo ahora?",
                 "CRM1 — Convertir en cliente",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            _conversionOfferedProspects.Add(quote.RelatedId);
-            if (offer != DialogResult.Yes)
+            if (offer != DialogResult.Yes || ConfirmConversion(group.Key, relatedName) is not ClientConversion conversion)
             {
+                _conversionOfferedProspects.Add(group.Key);
                 continue;
             }
 
-            ConvertAcceptedProspectQuotes(quotes, rowIndexes, quote.RelatedId, relatedName);
-        }
-    }
-
-    /// <summary>
-    /// Conversión en línea de un futuro cliente con presupuestos Aceptados
-    /// sin pedido (oferta al Guardar): valida sus datos (carencias si
-    /// faltan), pide la doble confirmación de specs/003 §7, revincula sus
-    /// presupuestos al cliente nuevo y crea sus pedidos heredados, todo en
-    /// memoria hasta el resto del Guardar en curso.
-    /// </summary>
-    private void ConvertAcceptedProspectQuotes(List<Quote> quotes, List<int> rowIndexes, Guid prospectId, string relatedName)
-    {
-        try
-        {
-            List<Contact> contacts = _dataStore!.LoadContacts();
-            List<Client> clients = _dataStore.LoadClients();
-            Contact? contact = contacts.FirstOrDefault(existing => existing.Id == prospectId);
-            if (contact is null)
+            // Estas peticiones pertenecen a este intento de guardado, incluida
+            // una posible fila nueva que todavía se podría cancelar.
+            conversions.Add(group.Key, conversion);
+            foreach (Quote accepted in group)
             {
-                Prompt(
-                    "No se encuentra el futuro cliente en la base de datos.\n\n" +
-                    "El presupuesto quedará Aceptado sin pedido.",
-                    "CRM1 — Convertir en cliente",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
+                orders[accepted.Id] = new PendingOrder(group.Key, DateTime.Today);
             }
-
-            if (_catalog is null)
-            {
-                Prompt(
-                    "No se pudo cargar el catálogo de códigos postales; no se puede validar la conversión.\n\n" +
-                    "El presupuesto quedará Aceptado sin pedido.",
-                    "CRM1 — Convertir en cliente",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            var contactService = new ContactService(_catalog, clients.Select(client => client.TaxId));
-            ConversionResult result = contactService.ConvertToClient(contact);
-            if (!result.Success)
-            {
-                Prompt(
-                    $"{relatedName} no puede convertirse en cliente todavía:\n\n" +
-                    string.Join("\n", result.Errors) +
-                    "\n\nEl presupuesto quedará Aceptado sin pedido; cuando completes sus datos, " +
-                    "selecciónalo y pulsa «Crear pedido».",
-                    "CRM1 — Convertir en cliente",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            // Doble confirmación de la conversión (specs/003 §7).
-            DialogResult first = Prompt(
-                $"Vas a convertir a {relatedName} en cliente con estos datos:\n\n" +
-                ClientSummary(result.Client!) + "\n\n¿Continuar?",
-                "CRM1 — Convertir en cliente",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            if (first != DialogResult.Yes)
-            {
-                return;
-            }
-
-            DialogResult second = Prompt(
-                $"Al guardar, {relatedName} se dará de alta en Clientes, desaparecerá de Futuros clientes " +
-                "y sus tareas, recordatorios, presupuestos y oportunidades pasarán a estar vinculados al cliente nuevo.\n\n" +
-                "¿Confirmas la conversión?",
-                "CRM1 — Confirmar conversión",
-                MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-            if (second != DialogResult.Yes)
-            {
-                return;
-            }
-
-            _conversionContact = contact;
-            Client newClient = result.Client!;
-            _conversionClient = newClient;
-
-            // El registro del cliente nuevo entra en el desplegable (esto
-            // reconstruye QuoteService con él; ver specs/009 §4.3).
-            string clientText = $"(Cliente) {DisplayName(contact.FirstName, contact.LastName1, contact.LastName2)}";
-            if (!_relatedByText.ContainsKey(clientText))
-            {
-                AddRelatedItem(clientText, newClient.Id, TaskRelatedType.Client);
-            }
-            string newText = _relatedTextById[newClient.Id];
-
-            // Todos los Aceptados sin pedido de ese futuro pasan al cliente
-            // nuevo y crean su pedido heredado.
-            for (int i = 0; i < quotes.Count; i++)
-            {
-                Quote candidate = quotes[i];
-                if (candidate.RelatedId != prospectId
-                    || candidate.Status != QuoteStatus.Accepted
-                    || _quoteOrderIds.GetValueOrDefault(candidate.Id) is not null)
-                {
-                    continue;
-                }
-
-                quotesDataGridView.Rows[rowIndexes[i]].Cells["relatedColumn"].Value = newText;
-                candidate.RelatedId = newClient.Id;
-                candidate.RelatedType = TaskRelatedType.Client;
-
-                Order order = NewOrderFromQuote(candidate, newClient.Id);
-                _pendingOrders.Add(order);
-                _quoteOrderIds[candidate.Id] = order.Id;
-                candidate.OrderId = order.Id;
-            }
-
-            _dirty = true;
-            Prompt(
-                "Al guardar se dará de alta al cliente, se reasignarán sus tareas, recordatorios y " +
-                "presupuestos y se crearán sus pedidos.",
-                "CRM1 — Convertir en cliente",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-        }
-        catch (Exception ex)
-        {
-            // Un fallo de lectura nunca se presenta como éxito (constitución, 5).
-            Prompt(
-                "No se pudo preparar la conversión del futuro cliente.\n\n" + ex.Message,
-                "CRM1 — Error de datos",
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -1251,7 +1066,7 @@ public partial class QuoteForm : System.Windows.Forms.Form
     {
         if (_activeRow is null)
         {
-            if (_sessionAccepts.Count == 0 && _pendingOrders.Count == 0 && _conversionClient is null)
+            if (_sessionAccepts.Count == 0 && _pendingOrders.Count == 0)
             {
                 return;
             }
@@ -1266,26 +1081,17 @@ public partial class QuoteForm : System.Windows.Forms.Form
                 return;
             }
 
-            foreach (AcceptUndo accept in _sessionAccepts)
+            foreach (Guid quoteId in _sessionAccepts)
             {
-                System.Windows.Forms.DataGridViewRow? undoRow = FindRowById(accept.QuoteId);
-                if (undoRow is null)
+                if (FindRowById(quoteId) is { } undoRow)
                 {
-                    continue;
+                    undoRow.Cells["statusColumn"].Value = DefaultStatusText;
                 }
-
-                undoRow.Cells["statusColumn"].Value = accept.PreviousStatusText;
-                if (accept.PreviousRelatedText.Length > 0)
-                {
-                    undoRow.Cells["relatedColumn"].Value = accept.PreviousRelatedText;
-                }
-                _quoteOrderIds[accept.QuoteId] = accept.PreviousOrderId;
             }
 
             _sessionAccepts.Clear();
             _pendingOrders.Clear();
-            _conversionContact = null;
-            _conversionClient = null;
+            _pendingConversions.Clear();
             _dirty = GridDiffersFromSaved();
 
             ApplyFilters();
@@ -1320,14 +1126,13 @@ public partial class QuoteForm : System.Windows.Forms.Form
 
         // Recalcula si quedan otros cambios sin guardar (comparación con la
         // última copia guardada) para que el aviso al cerrar nunca mienta.
-        _dirty = GridDiffersFromSaved() || _pendingOrders.Count > 0 || _conversionClient is not null;
+        _dirty = GridDiffersFromSaved() || _pendingOrders.Count > 0;
         ApplyFilters();
     }
 
     /// <summary>
     /// Valida toda la tabla y, si todo es correcto, guarda los presupuestos
-    /// —y los pedidos y la conversión pendientes— en la base de datos
-    /// (specs/009 §4.3.7).
+    /// y los pedidos y conversiones pendientes (specs/009 §4.3).
     /// </summary>
     private void SaveButton_Click(object? sender, EventArgs e)
     {
@@ -1348,14 +1153,33 @@ public partial class QuoteForm : System.Windows.Forms.Form
         var changedQuotes = new List<Quote>();
         var changedRowIndexes = new List<int>();
 
-        // Copia guardada por Id: una fila idéntica a lo guardado es historial
-        // que se reescribe tal cual — su fecha anterior a hoy sigue siendo
-        // válida como historial (specs/009 §5); solo se validan los cambios.
+        // Solo se validan los cambios; se respeta el historial (specs/009 §5).
         var savedById = _savedQuotes.ToDictionary(saved => saved.Id);
 
         for (int i = 0; i < quotesDataGridView.Rows.Count; i++)
         {
             System.Windows.Forms.DataGridViewRow row = quotesDataGridView.Rows[i];
+
+            // Sin edición solo puede cambiar el estado por una aceptación.
+            // La copia impide que preparar un pedido altere la instantánea.
+            if (row != _activeRow && row.Tag is Guid id)
+            {
+                Quote previous = savedById[id];
+                quotes.Add(new Quote
+                {
+                    Id = id,
+                    QuoteDate = previous.QuoteDate,
+                    Amount = previous.Amount,
+                    Reference = previous.Reference,
+                    Description = previous.Description,
+                    RelatedId = previous.RelatedId,
+                    RelatedType = previous.RelatedType,
+                    Status = _sessionAccepts.Contains(id) ? QuoteStatus.Accepted : previous.Status,
+                    OrderId = previous.OrderId
+                });
+                rowIndexes.Add(i);
+                continue;
+            }
 
             // Las filas totalmente vacías se ignoran (p. ej. un Nuevo por
             // accidente); el Estado «Pendiente» por defecto no cuenta como dato.
@@ -1376,7 +1200,7 @@ public partial class QuoteForm : System.Windows.Forms.Form
 
             quotes.Add(quote);
             rowIndexes.Add(i);
-            if (!(quote.Id != Guid.Empty && savedById.TryGetValue(quote.Id, out Quote? saved) && QuotesEqual(quote, saved)))
+            if (!(quote.Id != Guid.Empty && savedById.TryGetValue(quote.Id, out Quote? saved) && RecordComparison.Equal(quote, saved)))
             {
                 changedQuotes.Add(quote);
                 changedRowIndexes.Add(i);
@@ -1403,229 +1227,63 @@ public partial class QuoteForm : System.Windows.Forms.Form
             return;
         }
 
-        // Asigna identificadores estables también a las filas nuevas, para
-        // poder enlazar los pedidos que nazcan de la oferta de conversión.
+        // El identificador de un alta solo pasa a la tabla tras la confirmación.
+        Guid? selectedId = _currentQuoteId;
         for (int i = 0; i < quotes.Count; i++)
         {
             if (quotes[i].Id == Guid.Empty)
             {
                 quotes[i].Id = Guid.NewGuid();
             }
-            quotesDataGridView.Rows[rowIndexes[i]].Tag = quotes[i].Id;
-        }
-
-        // Aceptados de futuro cliente sin pedido: ofrecer la conversión en
-        // ese momento (cambio manual del Estado incluido, specs/009 §4.3).
-        OfferConversionForAcceptedProspectQuotes(quotes, rowIndexes);
-
-        // Aplica a cada presupuesto el pedido que tenga generado, incluidos
-        // los creados por la oferta anterior.
-        for (int i = 0; i < quotes.Count; i++)
-        {
-            quotes[i].OrderId = _quoteOrderIds.GetValueOrDefault(quotes[i].Id);
-        }
-
-        int createdOrders = _pendingOrders.Count;
-        bool hadConversion = _conversionClient is not null;
-
-        // Orden de escritura (specs/009 §4.3.7): primero la conversión (alta
-        // del cliente, revinculación de tareas/recordatorios/presupuestos y
-        // baja del futuro), luego los pedidos y por último los presupuestos;
-        // cada fallo se muestra tal cual ocurrió y no se guarda nada más.
-        if (_conversionClient is { } newClient && _conversionContact is { } convertedContact)
-        {
-            try
+            if (quotesDataGridView.Rows[rowIndexes[i]] == _activeRow)
             {
-                List<Client> clientsOnDisk = _dataStore!.LoadClients();
-                clientsOnDisk.Add(newClient);
-                _dataStore.SaveClients(clientsOnDisk);
-            }
-            catch (Exception ex)
-            {
-                Prompt(
-                    "No se ha podido dar de alta el cliente convertido; no se ha guardado nada.\n\n" +
-                    ex.Message,
-                    "CRM1 — Error al guardar",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            try
-            {
-                _dataStore!.RelinkRelatedRecords(convertedContact.Id, newClient.Id);
-            }
-            catch (Exception ex)
-            {
-                Prompt(
-                    "El cliente se ha dado de alta, pero sus tareas, recordatorios, presupuestos y oportunidades " +
-                    "no se han podido reasignar; no se ha guardado nada más.\n\n" +
-                    ex.Message,
-                    "CRM1 — Error al guardar",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-
-            try
-            {
-                List<Contact> contactsOnDisk = _dataStore!.LoadContacts();
-                contactsOnDisk.RemoveAll(existing => existing.Id == convertedContact.Id);
-                _dataStore.SaveContacts(contactsOnDisk);
-            }
-            catch (Exception ex)
-            {
-                Prompt(
-                    "El cliente se ha dado de alta y sus registros reasignados, pero el futuro cliente " +
-                    "sigue en Futuros clientes; no se ha guardado nada más.\n\n" +
-                    ex.Message,
-                    "CRM1 — Error al guardar",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
+                selectedId = quotes[i].Id;
             }
         }
 
-        if (_pendingOrders.Count > 0)
-        {
-            try
-            {
-                List<Order> ordersOnDisk = _dataStore!.LoadOrders();
-                ordersOnDisk.AddRange(_pendingOrders);
-                _dataStore.SaveOrders(ordersOnDisk);
-            }
-            catch (Exception ex)
-            {
-                Prompt(
-                    (hadConversion
-                        ? "El cliente se ha dado de alta y reasignado, pero los pedidos no se han podido crear; "
-                        : "No se han podido crear los pedidos de los presupuestos aceptados; ") +
-                    "no se ha guardado nada más.\n\n" +
-                    ex.Message,
-                    "CRM1 — Error al guardar",
-                    MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-        }
-
+        List<Client> clients;
+        List<Contact> contacts;
+        List<Order> orders;
+        List<ClientConversion> conversions;
         try
         {
-            // Con el filtro activo, los presupuestos ocultos se conservan.
-            List<Quote> quotesToSave = _hiddenQuotes.Concat(quotes).ToList();
-            _dataStore!.SaveQuotes(quotesToSave);
+            // La oferta puede nacer de la edición en curso. Los identificadores
+            // y vínculos provisionales no se vuelcan al formulario si falla SQL.
+            var confirmed = new Dictionary<Guid, ClientConversion>(_pendingConversions);
+            var requests = new Dictionary<Guid, PendingOrder>(_pendingOrders);
+            OfferConversionForAcceptedProspectQuotes(quotes, confirmed, requests);
+            (orders, conversions) = QuoteService.PrepareOrders(quotes, requests, confirmed);
+            (quotes, clients, contacts) = _dataStore!.SaveQuoteChanges(_savedQuotes, quotes, orders, conversions);
         }
         catch (Exception ex)
         {
             // Un fallo de escritura nunca se presenta como éxito (constitución, punto 5).
             Prompt(
-                "No se han podido guardar los presupuestos.\n\n" + ex.Message,
+                "No se ha guardado ningún cambio de presupuestos, pedidos ni conversiones.\n\n" + ex.Message,
                 "CRM1 — Error al guardar",
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
 
-        _savedQuotes = quotes;
-        _dirty = false;
-        _lastDatabaseStamp = GetDatabaseStamp();
-        _pendingOrders.Clear();
-        _conversionContact = null;
-        _conversionClient = null;
-        _sessionAccepts.Clear();
-
-        // Con conversión, la vista entera se recarga de la base: el futuro ya
-        // no existe y sus presupuestos apuntan al cliente nuevo.
-        if (hadConversion)
+        EndEditingSession();
+        if (_filterType == TaskRelatedType.Prospect
+            && conversions.Find(item => item.Prospect.Id == _filterId) is { } converted)
         {
-            LoadQuotes();
+            _filterId = converted.Client.Id;
+            _filterType = TaskRelatedType.Client;
         }
-        else
-        {
-            // El presupuesto actual pasa a ser el de la fila editada, ya con
-            // su identificador asignado (skill «seleccionar-cliente», regla 6).
-            if (_activeRow is not null && _activeRow.Tag is Guid savedId)
-            {
-                _currentQuoteId = savedId;
-            }
-
-            // Todo vuelve a solo lectura y las filas vacías se retiran de la vista.
-            RemoveEmptyRows();
-            EndEditingSession();
-            EnsureCurrentQuoteExists();
-
-            // La vista queda ordenada por fecha descendente (specs/009 §3).
-            SortByDateDescending();
-            ApplyFilters();
-        }
-
+        DisplayQuotes(quotes, clients, contacts, selectedId);
         Prompt(
-            $"Se han guardado {quotes.Count} presupuesto(s) correctamente." +
-            (createdOrders > 0 ? $"\nSe han creado {createdOrders} pedido(s)." : string.Empty) +
-            (hadConversion ? "\nSe ha dado de alta al futuro cliente como cliente." : string.Empty),
+            $"Se han guardado {_savedQuotes.Count} presupuesto(s) correctamente." +
+            (orders.Count > 0 ? $"\nSe han creado {orders.Count} pedido(s)." : string.Empty) +
+            (conversions.Count switch
+            {
+                0 => string.Empty,
+                1 => "\nSe ha dado de alta al futuro cliente como cliente.",
+                _ => $"\nSe han dado de alta {conversions.Count} clientes."
+            }),
             "CRM1 — Guardar",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
-    }
-
-    /// <summary>
-    /// Reordena la tabla por fecha descendente manteniendo la marca del
-    /// presupuesto actual sobre su fila (la vista queda siempre cronológica
-    /// inversa, specs/009 §3).
-    /// </summary>
-    private void SortByDateDescending()
-    {
-        var byId = new Dictionary<Guid, System.Windows.Forms.DataGridViewRow>();
-        foreach (System.Windows.Forms.DataGridViewRow row in quotesDataGridView.Rows)
-        {
-            if (row.Tag is Guid id)
-            {
-                byId[id] = row;
-            }
-        }
-
-        Guid? currentId = _currentQuoteId;
-
-        // La ordenación se materializa ANTES de Clear: una fila separada del
-        // control pierde la resolución de sus columnas por nombre.
-        List<System.Windows.Forms.DataGridViewRow> sorted = byId.Values
-            .OrderByDescending(row => ParseDateCell(row))
-            .ToList();
-
-        _loading = true;
-        quotesDataGridView.Rows.Clear();
-        foreach (System.Windows.Forms.DataGridViewRow row in sorted)
-        {
-            quotesDataGridView.Rows.Add(row);
-        }
-        _loading = false;
-
-        // La marca sigue al mismo identificador donde haya quedado (regla 4 de
-        // la skill «seleccionar-cliente»).
-        _currentQuoteId = currentId;
-        EnsureCurrentQuoteExists();
-        System.Windows.Forms.DataGridViewRow? currentRow = FindRowById(currentId);
-        if (currentRow is not null)
-        {
-            currentRow.Selected = true;
-        }
-    }
-
-    // Fecha de una fila como DateTime (MinValue si no se puede leer).
-    private static DateTime ParseDateCell(System.Windows.Forms.DataGridViewRow row)
-    {
-        string text = CellText(row, "quoteDateColumn");
-        return DateTime.TryParseExact(text, "dd/MM/yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime date)
-            ? date
-            : DateTime.MinValue;
-    }
-
-    /// <summary>
-    /// Retira de la vista las filas totalmente vacías (nunca se guardan).
-    /// </summary>
-    private void RemoveEmptyRows()
-    {
-        for (int i = quotesDataGridView.Rows.Count - 1; i >= 0; i--)
-        {
-            if (IsEmptyRow(quotesDataGridView.Rows[i]))
-            {
-                quotesDataGridView.Rows.RemoveAt(i);
-            }
-        }
     }
 
     /// <summary>
@@ -1657,28 +1315,13 @@ public partial class QuoteForm : System.Windows.Forms.Form
 
         foreach (Quote quote in current)
         {
-            if (!savedById.TryGetValue(quote.Id, out Quote? saved) || !QuotesEqual(quote, saved))
+            if (!savedById.TryGetValue(quote.Id, out Quote? saved) || !RecordComparison.Equal(quote, saved))
             {
                 return true;
             }
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// Compara dos presupuestos campo a campo.
-    /// </summary>
-    private static bool QuotesEqual(Quote a, Quote b)
-    {
-        return a.QuoteDate == b.QuoteDate
-            && a.Amount == b.Amount
-            && string.Equals(a.Reference, b.Reference, StringComparison.Ordinal)
-            && string.Equals(a.Description, b.Description, StringComparison.Ordinal)
-            && a.Status == b.Status
-            && a.RelatedId == b.RelatedId
-            && a.RelatedType == b.RelatedType
-            && a.OrderId == b.OrderId;
     }
 
     /// <summary>
