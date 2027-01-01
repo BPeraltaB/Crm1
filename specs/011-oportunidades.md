@@ -65,7 +65,7 @@ Decisiones del usuario (25/11/2026): vínculo a cliente **o** futuro cliente (co
 - `SearchModule.Opportunity` + `SearchMatch.Opportunity`: la tabla inferior gana el tipo «Oportunidad» (Título, registro vinculado, Fecha de creación dd/MM/aaaa y Estado en español) y la etiqueta pasa a «Tareas, recordatorios, presupuestos, pedidos y oportunidades».
 - Campos buscados: Título, Descripción, Valor estimado (formato español; sin valor no se busca), Estado (por su etiqueta), Fecha de creación, Cierre previsto y registro vinculado por su nombre resuelto.
 - Orden de resultados: oportunidades al final (clientes → futuros → tareas → recordatorios → presupuestos → pedidos → oportunidades).
-- Navegación: `SelectOpportunityById` con vuelta a la vista completa antes de marcar; con edición en curso, aviso y no se navega.
+- Navegación: sin cambios pendientes se vuelve a la vista de todos los titulares y `SelectOpportunityById` limpia el texto local solo si oculta la oportunidad. Si hay una edición en curso o no se puede mostrar la fila sin alterar una vista con cambios pendientes, se avisa y se permanece en Búsqueda.
 
 ## 8. Pruebas (xUnit, `Crm1.Tests`)
 

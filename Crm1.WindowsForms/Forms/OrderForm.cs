@@ -111,23 +111,10 @@ public partial class OrderForm : System.Windows.Forms.Form
     /// la tabla hasta su fila (búsqueda global, specs/004). Devuelve false si
     /// hay una edición en curso o el pedido no está en la vista actual.
     /// </summary>
-    public bool SelectOrderById(Guid orderId)
-    {
-        if (_activeRow is not null)
-        {
-            return false;
-        }
-
-        System.Windows.Forms.DataGridViewRow? row = FindRowById(orderId);
-        if (row is null)
-        {
-            return false;
-        }
-
-        ordersDataGridView.CurrentCell = row.Cells["kindColumn"];
-        ordersDataGridView.FirstDisplayedScrollingRowIndex = row.Index;
-        return true;
-    }
+    public bool SelectOrderById(Guid orderId) =>
+        _canSave && !IsEditing
+        && GridNavigation.TrySelect(FindRowById(orderId), kindColumn, _dirty,
+            searchTextBox, yearFilterComboBox, orderDateColumn);
 
     /// <summary>
     /// Muestra solo los movimientos del cliente indicado, con el aviso

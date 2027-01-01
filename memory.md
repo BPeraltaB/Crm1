@@ -1,14 +1,20 @@
 # Estado de CRM1
 
 ## Sesión
-- Fecha de actualización: 27 de diciembre de 2026.
+- Fecha de actualización: 1 de enero de 2027.
+
+## Correcciones de navegación — bloque 3 de 4
+- Corregidos los problemas 8–9. `MainForm.GetClientForm` y `GetContactForm` conectan los botones una sola vez, también si se entra primero por Búsqueda. Búsqueda e Historial usan `NavigateToRecord` para los registros individuales. El módulo de origen permanece abierto si no se puede seleccionar el destino. Los resúmenes anuales mantienen su navegación por módulo.
+- `GridNavigation.TrySelect` comprueba la visibilidad antes de asignar `CurrentCell` y desplazar la tabla. Marcar también `row.Selected = true`: tras `ClearSelection` puede seguir activa la misma celda sin que haya registro marcado. Sin cambios pendientes se vuelve a la vista general de titulares y se retiran solo el año y el texto que oculten la fila. Con una edición abierta se avisa; con otras modificaciones solo se seleccionan filas ya visibles. Clientes, Futuros y Recordatorios comprueban el sello de la base antes de buscar la fila.
+- Copia previa: `Crm1.WindowsForms/bin/Debug/net8.0-windows/Data/backup/antes-bloque3-20270101-153928.db`. Base y copia idénticas al original del bloque 1. `integrity_check` correcto en ambas; cero documentos duplicados, titulares ausentes o enlaces rotos, 14 pedidos vinculados sin repeticiones.
+- Visual Studio 2022 (MSBuild): 0 errores y 0 advertencias. 523/523 pruebas correctas, 26 nuevas en `RecordNavigationTests`. Ejecutable probado en instalación aislada con copia diaria, avisos de apertura y cierre, ventana principal habilitada y salida 0. Sin cambios en los diseñadores, el esquema ni las dependencias.
+- Pendiente: bloque 4 (10–13), botones recortados, activación de Cancelar para conversiones y aceptaciones, y mensaje de caducidad.
 
 ## Correcciones de integridad — bloque 2 de 4
 - Corregidos los problemas 6–7. `SqlDataStore.Links.cs` comprueba las bajas de clientes, futuros y movimientos antes de la confirmación y dentro de la transacción de Guardar. El aviso cuenta los vínculos por módulo. Las conversiones siguen reasignando registros. Tareas, Recordatorios y Oportunidades vuelven a comprobar los titulares al guardar y solo marcan las altas como guardadas tras confirmar: si falla el vínculo, Cancelar retira la fila nueva.
 - `SqlDataStore.Integrity.cs` valida SQLite y la lectura de las tablas antes de escribir. Un archivo de cero bytes es un error. No reimportar JSON si falta la marca de migración y existen titulares. `BackupService` abre el origen en solo lectura, usa la API de copia de SQLite, verifica el temporal y lo publica antes de rotar. Si falla el origen, se conserva la copia anterior, solo se permite Salir y se omiten avisos y caducidades. Si falla el destino se avisa y se puede trabajar. Restauración manual (specs/008).
 - Copia previa: `Crm1.WindowsForms/bin/Debug/net8.0-windows/Data/backup/antes-bloque2-20261227-233056.db`. Base y copia conservan el SHA-256 del bloque 1. `integrity_check` correcto, cero titulares ausentes o documentos duplicados, 14 vínculos a pedidos válidos sin repeticiones.
 - Visual Studio 2022 (MSBuild): 0 errores y 0 advertencias. 497/497 pruebas correctas, 31 nuevas en `LinkedDeletionTests`, `DamagedDatabaseTests` y `BackupServiceTests`. Ejecutable probado en instalación aislada con arranque normal, base dañada y restauración manual de la copia diaria. Los tres cierres fueron normales. Sin cambios de diseño, esquema ni dependencias.
-- Pendientes: bloque 3 (8–9), navegación desde búsqueda y filas ocultas; bloque 4 (10–13), botones recortados, activación de Cancelar para conversiones y aceptaciones, y mensaje de caducidad.
 
 ## Correcciones de integridad — bloque 1 de 4
 - Corregidos los problemas 1–5. Al guardar, Clientes, Futuros clientes, Presupuestos y Pedidos aplican las diferencias por Id contra la instantánea cargada (`SqlDataStore.Changes.cs`, `RecordComparison`). Si otro módulo modificó la misma fila, se avisa y se conserva la edición. El sello de la base solo decide cuándo refrescar una vista limpia. Evitar reconstruir la tabla completa a partir de una vista antigua.

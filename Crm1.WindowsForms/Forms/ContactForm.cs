@@ -135,20 +135,9 @@ public partial class ContactForm : System.Windows.Forms.Form
     /// </summary>
     public bool SelectContactById(Guid contactId)
     {
-        if (_activeRow is not null)
-        {
-            return false;
-        }
-
-        System.Windows.Forms.DataGridViewRow? row = FindRowById(contactId);
-        if (row is null)
-        {
-            return false;
-        }
-
-        contactsDataGridView.CurrentCell = row.Cells["firstNameColumn"];
-        contactsDataGridView.FirstDisplayedScrollingRowIndex = row.Index;
-        return true;
+        RefreshIfChanged();
+        return _canSave && !IsEditing
+            && GridNavigation.TrySelect(FindRowById(contactId), firstNameColumn, _dirty, searchTextBox);
     }
 
     /// <summary>
@@ -382,7 +371,15 @@ public partial class ContactForm : System.Windows.Forms.Form
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (Visible && _canSave && !_dirty && _activeRow is null
+        if (Visible)
+        {
+            RefreshIfChanged();
+        }
+    }
+
+    private void RefreshIfChanged()
+    {
+        if (_canSave && !_dirty && !IsEditing
             && File.GetLastWriteTimeUtc(_dataStore!.DatabasePath) != _lastDatabaseStamp)
         {
             LoadContacts();

@@ -21,6 +21,9 @@ public partial class MainForm : System.Windows.Forms.Form
 
     private readonly bool _databaseAvailable;
 
+    // Las pruebas pueden registrar los avisos sin abrir un diálogo modal.
+    internal Func<string, string, MessageBoxButtons, MessageBoxIcon, DialogResult> NavigationPrompt { get; set; }
+
     public MainForm() : this(true)
     {
     }
@@ -29,6 +32,7 @@ public partial class MainForm : System.Windows.Forms.Form
     {
         // Inicializa los componentes definidos en el diseñador.
         InitializeComponent();
+        NavigationPrompt = (text, caption, buttons, icon) => MessageBox.Show(this, text, caption, buttons, icon);
         _databaseAvailable = databaseAvailable;
         if (!_databaseAvailable)
         {
@@ -49,11 +53,12 @@ public partial class MainForm : System.Windows.Forms.Form
     /// <summary>
     /// Muestra el formulario de clientes embebido en el área central.
     /// </summary>
-    private void ClientsMenuItem_Click(object? sender, EventArgs e)
+    private void ClientsMenuItem_Click(object? sender, EventArgs e) => ShowModule(GetClientForm());
+
+    // Menú, Búsqueda e Historial comparten la misma instancia y sus eventos,
+    // independientemente de cuál sea el primer acceso al módulo.
+    private ClientForm GetClientForm()
     {
-        // Crea el formulario de clientes una sola vez y atiende sus botones
-        // Tareas, Presupuestos, Pedidos e Historial: abren el módulo
-        // correspondiente filtrado al cliente marcado.
         if (clientForm is null)
         {
             clientForm = new ClientForm();
@@ -69,18 +74,16 @@ public partial class MainForm : System.Windows.Forms.Form
                 ShowFilteredOpportunities(Crm1.WindowsForms.Models.TaskRelatedType.Client, id, name);
         }
 
-        ShowModule(clientForm);
+        return clientForm;
     }
 
     /// <summary>
     /// Muestra el formulario de futuros clientes embebido en el área central.
     /// </summary>
-    private void ProspectsMenuItem_Click(object? sender, EventArgs e)
+    private void ProspectsMenuItem_Click(object? sender, EventArgs e) => ShowModule(GetContactForm());
+
+    private ContactForm GetContactForm()
     {
-        // Crea el formulario una sola vez y atiende sus botones Tareas,
-        // Presupuestos e Historial: abren el módulo correspondiente filtrado
-        // al futuro cliente marcado (Pedidos no: un futuro con pedido ya
-        // sería cliente).
         if (contactForm is null)
         {
             contactForm = new ContactForm();
@@ -94,7 +97,7 @@ public partial class MainForm : System.Windows.Forms.Form
                 ShowFilteredOpportunities(Crm1.WindowsForms.Models.TaskRelatedType.Prospect, id, name);
         }
 
-        ShowModule(contactForm);
+        return contactForm;
     }
 
     /// <summary>
@@ -239,22 +242,16 @@ public partial class MainForm : System.Windows.Forms.Form
         switch (kind)
         {
             case HistoryEntryKind.Registration:
-                if (_historyRelatedType == Crm1.WindowsForms.Models.TaskRelatedType.Client)
-                {
-                    NavigateToClient(_historyRelatedId);
-                }
-                else
-                {
-                    NavigateToContact(_historyRelatedId);
-                }
+                NavigateToRecord(_historyRelatedType == TaskRelatedType.Client
+                    ? SearchModule.Client : SearchModule.Contact, _historyRelatedId);
                 break;
 
-            case HistoryEntryKind.Task:
-                NavigateToTask(targetId);
+            case HistoryEntryKind.Task when targetId is Guid taskId:
+                NavigateToRecord(SearchModule.Task, taskId);
                 break;
 
-            case HistoryEntryKind.Reminder:
-                NavigateToReminder(targetId);
+            case HistoryEntryKind.Reminder when targetId is Guid reminderId:
+                NavigateToRecord(SearchModule.Reminder, reminderId);
                 break;
 
             case HistoryEntryKind.TaskSummary:
@@ -302,80 +299,6 @@ public partial class MainForm : System.Windows.Forms.Form
     }
 
     /// <summary>
-    /// Navega hasta el cliente indicado (línea de alta del historial).
-    /// </summary>
-    private void NavigateToClient(Guid clientId)
-    {
-        clientForm ??= new ClientForm();
-        if (WarnIfEditing(clientForm.IsEditing, "Clientes"))
-        {
-            return;
-        }
-
-        ShowModule(clientForm);
-        if (!clientForm.SelectClientById(clientId))
-        {
-            WarnNavigationBlocked("Clientes", "El registro no está en la tabla de Clientes; puede haber cambios sin guardar.");
-        }
-    }
-
-    /// <summary>
-    /// Navega hasta el futuro cliente indicado (línea de alta del historial).
-    /// </summary>
-    private void NavigateToContact(Guid contactId)
-    {
-        contactForm ??= new ContactForm();
-        if (WarnIfEditing(contactForm.IsEditing, "Futuros clientes"))
-        {
-            return;
-        }
-
-        ShowModule(contactForm);
-        if (!contactForm.SelectContactById(contactId))
-        {
-            WarnNavigationBlocked("Futuros clientes", "El registro no está en la tabla de Futuros clientes; puede haber cambios sin guardar.");
-        }
-    }
-
-    /// <summary>
-    /// Navega hasta la tarea de la línea del historial: primero se vuelve a
-    /// la vista completa por si estaba filtrada a otro registro.
-    /// </summary>
-    private void NavigateToTask(Guid? taskId)
-    {
-        taskForm ??= new TaskForm();
-        if (WarnIfEditing(taskForm.IsEditing, "Tareas"))
-        {
-            return;
-        }
-
-        taskForm.ShowAllTasks();
-        ShowModule(taskForm);
-        if (taskId is { } id && !taskForm.SelectTaskById(id))
-        {
-            WarnNavigationBlocked("Tareas", "La tarea no está en la tabla de Tareas; puede estar fuera de la vista o haber cambios sin guardar.");
-        }
-    }
-
-    /// <summary>
-    /// Navega hasta el recordatorio de la línea del historial.
-    /// </summary>
-    private void NavigateToReminder(Guid? reminderId)
-    {
-        reminderForm ??= new ReminderForm();
-        if (WarnIfEditing(reminderForm.IsEditing, "Recordatorios"))
-        {
-            return;
-        }
-
-        ShowModule(reminderForm);
-        if (reminderId is { } id && !reminderForm.SelectReminderById(id))
-        {
-            WarnNavigationBlocked("Recordatorios", "El recordatorio no está en la tabla de Recordatorios; puede haber cambios sin guardar.");
-        }
-    }
-
-    /// <summary>
     /// Avisa de que el módulo destino tiene una edición en curso; devuelve
     /// verdadero cuando la navegación debe detenerse.
     /// </summary>
@@ -387,7 +310,7 @@ public partial class MainForm : System.Windows.Forms.Form
         }
 
         WarnNavigationBlocked(moduleName,
-            $"Hay una edición en curso en {moduleName}.\n\nCancela o guarda los cambios antes de ir al registro del historial.");
+            $"Hay una edición en curso en {moduleName}.\n\nCancela o guarda los cambios antes de continuar.");
         return true;
     }
 
@@ -400,140 +323,84 @@ public partial class MainForm : System.Windows.Forms.Form
         if (searchForm is null)
         {
             searchForm = new SearchForm();
-            searchForm.NavigateRequested += SearchForm_NavigateRequested;
+            searchForm.NavigateRequested += NavigateToRecord;
         }
 
         ShowModule(searchForm);
     }
 
     /// <summary>
-    /// Muestra el módulo del resultado elegido y marca su registro. Si el
-    /// módulo tiene una edición en curso o el registro no está en la tabla,
-    /// se avisa y no se navega (specs/004).
+    /// Búsqueda e Historial solo se sustituyen cuando el destino ha podido
+    /// marcar la fila correcta. Las vistas por titular se amplían si no hay
+    /// cambios pendientes (specs/004 y 010).
     /// </summary>
-    private void SearchForm_NavigateRequested(SearchModule module, Guid id)
+    private void NavigateToRecord(SearchModule module, Guid id)
     {
-        if (module == SearchModule.Client)
+        switch (module)
         {
-            clientForm ??= new ClientForm();
-            if (clientForm.IsEditing)
-            {
-                WarnNavigationBlocked("Clientes", "Hay una edición en curso en Clientes.\n\nCancela o guarda los cambios antes de ir al registro encontrado.");
-                return;
-            }
+            case SearchModule.Client:
+                ClientForm clients = GetClientForm();
+                Navigate(clients, "Clientes", clients.IsEditing, clients.SelectClientById);
+                break;
 
-            ShowModule(clientForm);
-            if (!clientForm.SelectClientById(id))
-            {
-                WarnNavigationBlocked("Clientes", "El registro encontrado no está en la tabla de Clientes; puede haber cambios sin guardar.");
-            }
+            case SearchModule.Contact:
+                ContactForm contacts = GetContactForm();
+                Navigate(contacts, "Futuros clientes", contacts.IsEditing, contacts.SelectContactById);
+                break;
+
+            case SearchModule.Task:
+                taskForm ??= new TaskForm();
+                Navigate(taskForm, "Tareas", taskForm.IsEditing, taskForm.SelectTaskById, taskForm.ShowAllTasks);
+                break;
+
+            case SearchModule.Reminder:
+                reminderForm ??= new ReminderForm();
+                Navigate(reminderForm, "Recordatorios", reminderForm.IsEditing, reminderForm.SelectReminderById);
+                break;
+
+            case SearchModule.Quote:
+                quoteForm ??= new QuoteForm();
+                Navigate(quoteForm, "Presupuestos", quoteForm.IsEditing, quoteForm.SelectQuoteById, quoteForm.ShowAllQuotes);
+                break;
+
+            case SearchModule.Order:
+                orderForm ??= new OrderForm();
+                Navigate(orderForm, "Pedidos", orderForm.IsEditing, orderForm.SelectOrderById, orderForm.ShowAllOrders);
+                break;
+
+            case SearchModule.Opportunity:
+                opportunityForm ??= new OpportunityForm();
+                Navigate(opportunityForm, "Oportunidades", opportunityForm.IsEditing,
+                    opportunityForm.SelectOpportunityById, opportunityForm.ShowAllOpportunities);
+                break;
         }
-        else if (module == SearchModule.Task)
+
+        void Navigate(Form form, string name, bool isEditing, Func<Guid, bool> select, Action? showAll = null)
         {
-            taskForm ??= new TaskForm();
-            if (taskForm.IsEditing)
+            if (WarnIfEditing(isEditing, name))
             {
-                WarnNavigationBlocked("Tareas", "Hay una edición en curso en Tareas.\n\nCancela o guarda los cambios antes de ir al registro encontrado.");
                 return;
             }
 
-            // La tarea puede estar oculta por la vista filtrada de otro
-            // registro: se vuelve a la vista completa antes de marcarla.
-            taskForm.ShowAllTasks();
-            ShowModule(taskForm);
-            if (!taskForm.SelectTaskById(id))
+            showAll?.Invoke();
+            if (!select(id))
             {
-                WarnNavigationBlocked("Tareas", "La tarea encontrada no está en la tabla de Tareas; puede estar fuera de la vista o haber cambios sin guardar.");
-            }
-        }
-        else if (module == SearchModule.Reminder)
-        {
-            reminderForm ??= new ReminderForm();
-            if (reminderForm.IsEditing)
-            {
-                WarnNavigationBlocked("Recordatorios", "Hay una edición en curso en Recordatorios.\n\nCancela o guarda los cambios antes de ir al registro encontrado.");
+                WarnNavigationBlocked(name,
+                    $"No se puede mostrar el registro en {name}. Puede que ya no exista o que haya cambios sin guardar.");
                 return;
             }
 
-            ShowModule(reminderForm);
-            if (!reminderForm.SelectReminderById(id))
-            {
-                WarnNavigationBlocked("Recordatorios", "El recordatorio encontrado no está en la tabla de Recordatorios; puede haber cambios sin guardar.");
-            }
-        }
-        else if (module == SearchModule.Quote)
-        {
-            quoteForm ??= new QuoteForm();
-            if (quoteForm.IsEditing)
-            {
-                WarnNavigationBlocked("Presupuestos", "Hay una edición en curso en Presupuestos.\n\nCancela o guarda los cambios antes de ir al registro encontrado.");
-                return;
-            }
-
-            quoteForm.ShowAllQuotes();
-            ShowModule(quoteForm);
-            if (!quoteForm.SelectQuoteById(id))
-            {
-                WarnNavigationBlocked("Presupuestos", "El presupuesto encontrado no está en la tabla; puede estar fuera de la vista o haber cambios sin guardar.");
-            }
-        }
-        else if (module == SearchModule.Opportunity)
-        {
-            opportunityForm ??= new OpportunityForm();
-            if (opportunityForm.IsEditing)
-            {
-                WarnNavigationBlocked("Oportunidades", "Hay una edición en curso en Oportunidades.\n\nCancela o guarda los cambios antes de ir al registro encontrado.");
-                return;
-            }
-
-            opportunityForm.ShowAllOpportunities();
-            ShowModule(opportunityForm);
-            if (!opportunityForm.SelectOpportunityById(id))
-            {
-                WarnNavigationBlocked("Oportunidades", "La oportunidad encontrada no está en la tabla; puede estar fuera de la vista o haber cambios sin guardar.");
-            }
-        }
-        else if (module == SearchModule.Order)
-        {
-            orderForm ??= new OrderForm();
-            if (orderForm.IsEditing)
-            {
-                WarnNavigationBlocked("Pedidos", "Hay una edición en curso en Pedidos.\n\nCancela o guarda los cambios antes de ir al registro encontrado.");
-                return;
-            }
-
-            orderForm.ShowAllOrders();
-            ShowModule(orderForm);
-            if (!orderForm.SelectOrderById(id))
-            {
-                WarnNavigationBlocked("Pedidos", "El pedido encontrado no está en la tabla; puede estar fuera de la vista o haber cambios sin guardar.");
-            }
-        }
-        else
-        {
-            contactForm ??= new ContactForm();
-            if (contactForm.IsEditing)
-            {
-                WarnNavigationBlocked("Futuros clientes", "Hay una edición en curso en Futuros clientes.\n\nCancela o guarda los cambios antes de ir al registro encontrado.");
-                return;
-            }
-
-            ShowModule(contactForm);
-            if (!contactForm.SelectContactById(id))
-            {
-                WarnNavigationBlocked("Futuros clientes", "El registro encontrado no está en la tabla de Futuros clientes; puede haber cambios sin guardar.");
-            }
+            ShowModule(form);
         }
     }
 
     /// <summary>
-    /// Avisa de que la navegación desde la búsqueda no ha podido completarse.
+    /// Avisa de que la navegación no ha podido completarse.
     /// </summary>
     private void WarnNavigationBlocked(string moduleName, string message)
     {
-        MessageBox.Show(this,
-            message,
-            $"CRM1 — Búsqueda ({moduleName})",
+        string source = historyForm?.Parent == panelContent ? "Historial" : "Búsqueda";
+        NavigationPrompt(message, $"CRM1 — {source} ({moduleName})",
             MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 

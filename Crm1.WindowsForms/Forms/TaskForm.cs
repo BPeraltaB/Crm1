@@ -116,23 +116,8 @@ public partial class TaskForm : System.Windows.Forms.Form
     /// hay una edición en curso o la tarea no está en la vista actual
     /// (puede estar oculta por el filtro o haber cambios sin guardar).
     /// </summary>
-    public bool SelectTaskById(Guid taskId)
-    {
-        if (_activeRow is not null)
-        {
-            return false;
-        }
-
-        System.Windows.Forms.DataGridViewRow? row = FindRowById(taskId);
-        if (row is null)
-        {
-            return false;
-        }
-
-        tasksDataGridView.CurrentCell = row.Cells["actionColumn"];
-        tasksDataGridView.FirstDisplayedScrollingRowIndex = row.Index;
-        return true;
-    }
+    public bool SelectTaskById(Guid taskId) =>
+        _canSave && !IsEditing && GridNavigation.TrySelect(FindRowById(taskId), actionColumn, _dirty);
 
     /// <summary>
     /// Muestra solo las tareas del cliente o futuro cliente indicado, con el

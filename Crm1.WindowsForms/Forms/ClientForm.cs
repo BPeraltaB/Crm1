@@ -133,20 +133,9 @@ public partial class ClientForm : System.Windows.Forms.Form
     /// </summary>
     public bool SelectClientById(Guid clientId)
     {
-        if (_activeRow is not null)
-        {
-            return false;
-        }
-
-        System.Windows.Forms.DataGridViewRow? row = FindRowById(clientId);
-        if (row is null)
-        {
-            return false;
-        }
-
-        clientsDataGridView.CurrentCell = row.Cells["firstNameColumn"];
-        clientsDataGridView.FirstDisplayedScrollingRowIndex = row.Index;
-        return true;
+        RefreshIfChanged();
+        return _canSave && !IsEditing
+            && GridNavigation.TrySelect(FindRowById(clientId), firstNameColumn, _dirty, searchTextBox);
     }
 
     /// <summary>
@@ -387,8 +376,15 @@ public partial class ClientForm : System.Windows.Forms.Form
     {
         base.OnVisibleChanged(e);
 
-        if (Visible && _canSave && !_dirty && _activeRow is null
-            && GetClientsFileStamp() != _lastClientsFileStamp)
+        if (Visible)
+        {
+            RefreshIfChanged();
+        }
+    }
+
+    private void RefreshIfChanged()
+    {
+        if (_canSave && !_dirty && !IsEditing && GetClientsFileStamp() != _lastClientsFileStamp)
         {
             LoadClients();
         }

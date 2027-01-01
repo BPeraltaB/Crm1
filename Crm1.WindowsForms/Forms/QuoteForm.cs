@@ -129,23 +129,10 @@ public partial class QuoteForm : System.Windows.Forms.Form
     /// la tabla hasta su fila (búsqueda global, specs/004). Devuelve false si
     /// hay una edición en curso o el presupuesto no está en la vista actual.
     /// </summary>
-    public bool SelectQuoteById(Guid quoteId)
-    {
-        if (_activeRow is not null)
-        {
-            return false;
-        }
-
-        System.Windows.Forms.DataGridViewRow? row = FindRowById(quoteId);
-        if (row is null)
-        {
-            return false;
-        }
-
-        quotesDataGridView.CurrentCell = row.Cells["quoteDateColumn"];
-        quotesDataGridView.FirstDisplayedScrollingRowIndex = row.Index;
-        return true;
-    }
+    public bool SelectQuoteById(Guid quoteId) =>
+        _canSave && !IsEditing
+        && GridNavigation.TrySelect(FindRowById(quoteId), quoteDateColumn, _dirty,
+            searchTextBox, yearFilterComboBox, quoteDateColumn);
 
     /// <summary>
     /// Muestra solo los presupuestos del cliente o futuro cliente indicado,

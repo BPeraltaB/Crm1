@@ -29,8 +29,11 @@ Desde el menú "Búsqueda" de `MainForm`, encontrar registros por texto libre co
 ## 5. Navegación al resultado
 
 - Doble clic o **Enter** sobre un resultado (en cualquiera de las dos tablas): `SearchForm` lanza `NavigateRequested(módulo, Id)` y `MainForm` muestra el módulo correspondiente y marca la fila con la selección existente (borde grueso), desplazando la tabla hasta hacerla visible (`SelectClientById` / `SelectContactById` / `SelectTaskById` / `SelectReminderById` / `SelectQuoteById` / `SelectOrderById` / `SelectOpportunityById`).
-- Si el módulo destino tiene una **edición en curso** (`IsEditing`): aviso y no se navega.
-- Si el registro encontrado **no está en la tabla** en pantalla (posibles cambios sin guardar): aviso y no se marca nada. Al navegar a una tarea, presupuesto, pedido u oportunidad, antes se vuelve a la vista completa (`ShowAllTasks`/`ShowAllQuotes`/`ShowAllOrders`/`ShowAllOpportunities`) por si estaba filtrada a otro registro; si el cambio de vista no procede (edición o cambios pendientes), la selección falla y se avisa.
+- Clientes y Futuros clientes se inicializan una sola vez, tanto si el primer acceso es desde el menú como desde Búsqueda. Sus botones abren Tareas, Presupuestos, Historial y Oportunidades del titular marcado, además de Pedidos en Clientes.
+- Con una **edición en curso** (`IsEditing`) se avisa y se permanece en Búsqueda. Si hay otros cambios pendientes, se conservan la tabla y los filtros: solo se puede navegar a una fila que ya esté visible. Si el registro ha desaparecido o no se puede mostrar, se avisa sin abandonar los resultados.
+- Sin cambios pendientes, Tareas, Presupuestos, Pedidos y Oportunidades vuelven a la vista de todos los titulares. Clientes, Futuros clientes y Recordatorios actualizan su tabla si ha cambiado la base. Se localiza la fila por su identificador.
+- Si la fila está oculta, en Presupuestos y Pedidos se cambia el año a «Todos» únicamente si el seleccionado excluye su fecha. Si sigue oculta, se limpia la búsqueda local del módulo (también en Clientes, Futuros clientes y Oportunidades). Se conservan el texto y el año compatibles, y se actualizan los contadores y totales mediante los filtros habituales.
+- `GridNavigation` comprueba la visibilidad antes de asignar la celda y desplazar la tabla. Marca expresamente la fila, incluso si la celda ya era la actual y se había retirado la selección. Búsqueda e Historial comparten esta navegación por identificador.
 
 ## 6. Protección de datos
 
@@ -43,5 +46,7 @@ Desde el menú "Búsqueda" de `MainForm`, encontrar registros por texto libre co
 - Módulos futuros (contactos, servicios, ventas): se añadirán a la búsqueda cuando existan.
 
 ## 8. Pruebas (xUnit)
+
+`RecordNavigationTests`: primer acceso por Búsqueda y botones de ambos titulares, doble clic y Enter en las dos tablas, filtros de titular, año y texto, desplazamiento en listados largos, conservación de ediciones y bajas pendientes, resultados desactualizados y navegación de detalle desde Historial.
 
 `SearchServiceTests` (22): término vacío; parcial sin mayúsculas ni tildes; coincidencia total por documento; coincidencia por cualquier campo (observaciones); futuro cliente sin fecha no coincide con 01/01/0001; estado en español; fecha en dd/MM/aaaa; varios campos coincidentes en una sola fila; clientes antes que futuros clientes; sin resultados; nombre para mostrar con apellidos; registro completo expuesto; tarea por título con vínculo resuelto (`RelatedName`); tarea por descripción/estado/prioridad en español; recordatorio por asunto y por fecha con hora; vínculo roto mostrado como «—» y no buscable; orden clientes → futuros → tareas → recordatorios; presupuesto por descripción/referencia/precio en formato español; pedido/abono por su etiqueta y orden completo clientes → futuros → tareas → recordatorios → presupuestos → pedidos; oportunidad por título/descripción/estado/valor en formato español y fecha de cierre; oportunidad al final del orden de módulos; oportunidad sin valor no busca números. Además `SearchFormUiTests` (2): las dos tablas se rellenan según el módulo (con Tag correcto y tabla inferior vacía sin coincidencias) y el doble clic en la tabla inferior pide navegar con módulo e identificador.

@@ -54,7 +54,7 @@ Etiquetas de tipo, detalle y estado generadas en español, con singular y plural
 
 - Botón **«Historial»** en la segunda fila de la botonera de ClientForm y ContactForm —junto al botón Tareas (specs/002/003 §3)—, con el mismo comportamiento que este: requiere registro actual marcado (sin selección → aviso «Selecciona un cliente/futuro cliente de la tabla.», caption «CRM1 — Historial»); inactivo durante la edición o con error de carga; lanza el evento `HistoryRequested(id, nombre)` que atiende MainForm.
 - `MainForm.ShowFilteredHistory(relatedType, relatedId, displayName)`: crea `HistoryForm` una sola vez, aplica el filtro y lo muestra embebido en `panelContent` (como Tareas/Presupuestos/Pedidos filtrados).
-- **Sin** item de menú, **sin** «Ver todas/os», **sin** ampliación de la búsqueda global (specs/004) y **sin** doble clic de navegación (segunda ronda).
+- Sin entrada de menú propia ni «Ver todas/os». El doble clic y Enter en el alta, una tarea o un recordatorio usan la misma selección por identificador que Búsqueda (specs/004 §5). Si no se puede marcar el destino, se avisa y se conserva el historial abierto. Los resúmenes anuales mantienen la navegación por módulo de la sección 1.
 - El estreno del botón destapó los límites de la fila única de la botonera —el «Presupuestos» de ContactForm pisaba a «Convertir en cliente» desde el 17/11 y el propio «Historial», colocado al final, quedaba fuera de pantalla en ventanas normales— y llevó la botonera de ambos formularios a **dos filas** (gestión arriba, registro abajo), con la prueba de regresión de layout de specs/002 §3 que lo vigila desde entonces. El 25/11 la fila 2 ganó el botón «Oportunidades» (specs/011 §6) y se reempaquetó de nuevo para seguir cabiendo en el ancho mínimo (posiciones definitivas en specs/002/003 §3).
 
 ## 5. Pruebas
@@ -62,6 +62,7 @@ Etiquetas de tipo, detalle y estado generadas en español, con singular y plural
 - **HistoryServiceTests** (servicio puro): bloques anuales con su orden (consumo, presupuestos, tareas, recordatorios y detalle vivo entre medias); solo lo pendiente/activo se detalla y lo completado/descartado se resume; textos de los resúmenes (partes a cero omitidas, singular/plural, año de solo abonos sin «0 pedidos», neto negativo con «−»); tarea sin descripción y estados En curso/Pendiente; alta condicionada a la fecha (cliente siempre, futuro sin fecha no); futuro sin pedidos (ni líneas ni totales); la actividad de otros registros no aparece; totales globales con abono (consumido = neto, incluso negativo); registro sin actividad.
 - **HistoryFormUiTests** (formularios reales, colección «Formularios UI»): vista de un cliente con todo (resúmenes por año, detalle, fecha de año, aviso, contador y barra de totales); vista de un futuro (solo presupuestos); recarga al volver a mostrarse tras un cambio en disco; base ilegible → error y tabla vacía; doble clic pide navegar con el tipo de línea y el registro (identificador en las detalladas, nulo en el alta).
 - **Botón Historial** en ClientFormUiTests y ContactFormUiTests: sin selección → aviso; con registro marcado → evento con identificador y nombre.
+- **RecordNavigationTests**: regreso al titular desde el alta, tarea fuera de la vista anterior y recarga del recordatorio antes de seleccionarlo.
 
 ## 6. Fuera de alcance
 

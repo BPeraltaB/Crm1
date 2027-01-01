@@ -115,23 +115,9 @@ public partial class OpportunityForm : System.Windows.Forms.Form
     /// la tabla hasta su fila (búsqueda global, specs/004). Devuelve false si
     /// hay una edición en curso o la oportunidad no está en la vista actual.
     /// </summary>
-    public bool SelectOpportunityById(Guid opportunityId)
-    {
-        if (_activeRow is not null)
-        {
-            return false;
-        }
-
-        System.Windows.Forms.DataGridViewRow? row = FindRowById(opportunityId);
-        if (row is null)
-        {
-            return false;
-        }
-
-        opportunitiesDataGridView.CurrentCell = row.Cells["titleColumn"];
-        opportunitiesDataGridView.FirstDisplayedScrollingRowIndex = row.Index;
-        return true;
-    }
+    public bool SelectOpportunityById(Guid opportunityId) =>
+        _canSave && !IsEditing
+        && GridNavigation.TrySelect(FindRowById(opportunityId), titleColumn, _dirty, searchTextBox);
 
     /// <summary>
     /// Muestra solo las oportunidades del cliente o futuro cliente indicado,

@@ -110,20 +110,9 @@ public partial class ReminderForm : System.Windows.Forms.Form
     /// </summary>
     public bool SelectReminderById(Guid reminderId)
     {
-        if (_activeRow is not null)
-        {
-            return false;
-        }
-
-        System.Windows.Forms.DataGridViewRow? row = FindRowById(reminderId);
-        if (row is null)
-        {
-            return false;
-        }
-
-        remindersDataGridView.CurrentCell = row.Cells["subjectColumn"];
-        remindersDataGridView.FirstDisplayedScrollingRowIndex = row.Index;
-        return true;
+        RefreshIfChanged();
+        return _canSave && !IsEditing
+            && GridNavigation.TrySelect(FindRowById(reminderId), subjectColumn, _dirty);
     }
 
     /// <summary>
@@ -959,8 +948,15 @@ public partial class ReminderForm : System.Windows.Forms.Form
     {
         base.OnVisibleChanged(e);
 
-        if (Visible && _canSave && !_dirty && _activeRow is null
-            && GetDatabaseStamp() != _lastDatabaseStamp)
+        if (Visible)
+        {
+            RefreshIfChanged();
+        }
+    }
+
+    private void RefreshIfChanged()
+    {
+        if (_canSave && !_dirty && !IsEditing && GetDatabaseStamp() != _lastDatabaseStamp)
         {
             LoadReminders();
         }

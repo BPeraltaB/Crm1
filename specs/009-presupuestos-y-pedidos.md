@@ -99,7 +99,7 @@
 - Menú lateral de `MainForm`: items **«Presupuestos»** y **«Pedidos»** tras «Recordatorios», embebidos e instancia única (specs/001).
 - Botón **«Presupuestos»** en ClientForm y ContactForm, y **«Pedidos»** en ClientForm (un futuro no puede tener pedidos): eventos `QuotesRequested`/`OrdersRequested` y vistas filtradas con aviso («Presupuestos de: (Cliente) Ana» / «Pedidos de: (Cliente) Ana») y botón «Ver todas/os», igual que Tareas (specs/005 §7): Nuevo pre-vinculado con la celda bloqueada, Modificar/Eliminar sobre las visibles, **Guardar conserva las ocultas**, contador según filtro, sin cambio de vista con edición o cambios pendientes.
 - **Aviso al cerrar** ampliado a `QuoteForm`/`OrderForm` (`HasUnsavedChanges`).
-- **Búsqueda global** (specs/004): la tabla inferior admite tres valores nuevos de «Tipo»: Presupuesto, Pedido y Abono — busca en descripción, referencia, registro vinculado, fecha, precio (formato español) y estado; la etiqueta pasa a «Tareas, recordatorios, presupuestos y pedidos». Navegación a los módulos con `SelectQuoteById`/`SelectOrderById` + `IsEditing` (respetando el filtro de año).
+- **Búsqueda global** (specs/004): la tabla inferior incluye Presupuesto, Pedido y Abono. Busca en descripción, referencia, registro vinculado, fecha, precio (formato español) y estado. `SelectQuoteById` y `SelectOrderById` conservan los filtros locales compatibles con la fila. Sin cambios pendientes, si el año excluye su fecha se selecciona «Todos» y, si el texto la sigue ocultando, se limpia. Con edición abierta o si no se puede mostrar la fila sin cambiar una vista con trabajo pendiente, se avisa y se permanece en Búsqueda.
 
 ## 8. Fuera de alcance
 
